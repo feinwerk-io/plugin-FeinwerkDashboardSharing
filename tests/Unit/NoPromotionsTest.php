@@ -38,11 +38,20 @@ class NoPromotionsTest extends TestCase
     {
         $js = [];
         $this->plugin()->getJsFiles($js);
-        $this->assertSame(['plugins/FeinwerkDashboardSharing/javascripts/dashboardSharing.js'], $js);
+        // the top-bar fit shared with Dashboard Segment (P4b) and the kit's connector installer page are no promotions;
+        // the kit's promo.js and promocard.js must never come in
+        $this->assertSame([
+            'plugins/FeinwerkDashboardSharing/javascripts/fwtopbar.js',
+            'plugins/FeinwerkDashboardSharing/javascripts/dashboardSharing.js',
+            'plugins/FeinwerkDashboardSharing/javascripts/connectorinstaller.js',
+        ], $js);
 
         $css = [];
         $this->plugin()->getStylesheetFiles($css);
-        $this->assertSame(['plugins/FeinwerkDashboardSharing/stylesheets/dashboardSharing.less'], $css);
+        $this->assertSame([
+            'plugins/FeinwerkDashboardSharing/stylesheets/dashboardSharing.less',
+            'plugins/FeinwerkDashboardSharing/stylesheets/connectorinstaller.css',
+        ], $css);
     }
 
     public function test_no_feedback_api_method(): void

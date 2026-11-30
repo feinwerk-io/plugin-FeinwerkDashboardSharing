@@ -61,12 +61,18 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
 
     public function getJsFiles(&$jsFiles)
     {
+        // the top-bar fit shared with FeinwerkDashboardSegment (byte-identical copy); before the plugin's script
+        $jsFiles[] = 'plugins/FeinwerkDashboardSharing/javascripts/fwtopbar.js';
         $jsFiles[] = 'plugins/FeinwerkDashboardSharing/javascripts/dashboardSharing.js';
+        // kit: the connector installer page (busy button)
+        $jsFiles[] = 'plugins/FeinwerkDashboardSharing/javascripts/connectorinstaller.js';
     }
 
     public function getStylesheetFiles(&$stylesheets)
     {
         $stylesheets[] = 'plugins/FeinwerkDashboardSharing/stylesheets/dashboardSharing.less';
+        // kit: the connector installer page (steps, password note)
+        $stylesheets[] = 'plugins/FeinwerkDashboardSharing/stylesheets/connectorinstaller.css';
     }
 
     public function getClientSideTranslationKeys(&$keys)
@@ -78,6 +84,18 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         $keys[] = 'FeinwerkDashboardSharing_ImportButton';
         $keys[] = 'FeinwerkDashboardSharing_ImportButtonTooltip';
         $keys[] = 'FeinwerkDashboardSharing_ShareName';
+        $keys[] = 'FeinwerkDashboardSharing_SubscribedDone';
+        $keys[] = 'FeinwerkDashboardSharing_ImportIntro';
+        $keys[] = 'FeinwerkDashboardSharing_UnshareConfirmNoSubscribers';
+        $keys[] = 'FeinwerkDashboardSharing_ShareStatusWith';
+        $keys[] = 'FeinwerkDashboardSharing_ShareStatusAll';
+        $keys[] = 'FeinwerkDashboardSharing_OtherShares';
+        $keys[] = 'FeinwerkDashboardSharing_ShareStopped';
+        $keys[] = 'FeinwerkDashboardSharing_ShareAlreadyShared';
+        $keys[] = 'FeinwerkDashboardSharing_UpdateShareSubmit';
+        $keys[] = 'FeinwerkDashboardSharing_ShareSaved';
+        $keys[] = 'FeinwerkDashboardSharing_ShareUpdated';
+        $keys[] = 'FeinwerkDashboardSharing_ShareUpdateLosing';
         $keys[] = 'FeinwerkDashboardSharing_ShareWhoTitle';
         $keys[] = 'FeinwerkDashboardSharing_ShareToAll';
         $keys[] = 'FeinwerkDashboardSharing_ShareSpecificUsers';
@@ -86,17 +104,23 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         $keys[] = 'FeinwerkDashboardSharing_ShareSubmit';
         $keys[] = 'FeinwerkDashboardSharing_Cancel';
         $keys[] = 'FeinwerkDashboardSharing_Close';
-        $keys[] = 'FeinwerkDashboardSharing_MyShares';
         $keys[] = 'FeinwerkDashboardSharing_Unshare';
         $keys[] = 'FeinwerkDashboardSharing_Subscribe';
         $keys[] = 'FeinwerkDashboardSharing_Unsubscribe';
         $keys[] = 'FeinwerkDashboardSharing_Subscribers';
-        $keys[] = 'FeinwerkDashboardSharing_NoShares';
         $keys[] = 'FeinwerkDashboardSharing_NoAvailableShares';
         $keys[] = 'FeinwerkDashboardSharing_SyncedBadge';
         $keys[] = 'FeinwerkDashboardSharing_SyncedNotice';
         $keys[] = 'FeinwerkDashboardSharing_ShareToAllLabel';
         $keys[] = 'FeinwerkDashboardSharing_ShareError';
+        $keys[] = 'FeinwerkDashboardSharing_DefaultShareName';
+        $keys[] = 'FeinwerkDashboardSharing_UnshareConfirm';
+        $keys[] = 'FeinwerkDashboardSharing_UnsubscribeConfirm';
+        $keys[] = 'FeinwerkDashboardSharing_UnsubscribeConfirmButton';
+        $keys[] = 'FeinwerkDashboardSharing_ShareNeedsTarget';
+        $keys[] = 'FeinwerkDashboardSharing_ErrorDashboardGone';
+        $keys[] = 'FeinwerkDashboardSharing_ErrorShareGone';
+        $keys[] = 'FeinwerkDashboardSharing_ErrorConflict';
     }
 
     public function getTablesInstalled(&$allTablesInstalled)
@@ -111,7 +135,10 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         (new Dao\Sharing())->install();
     }
 
-    /** Users deleted while the plugin was inactive left their rows behind: remove them before they can match a new user. */
+    /**
+     * Users deleted while the plugin was inactive left their rows behind: remove them before they can match a new user.
+     * Dashboards removed meanwhile left their shares: remove those before the ids are reused (also a daily task).
+     */
     public function activate()
     {
         try {
@@ -119,6 +146,11 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         } catch (\Exception $e) {
             // A failed cleanup must not keep the plugin from being activated.
             \Piwik\Log::warning('FeinwerkDashboardSharing: removing rows of deleted users failed: ' . $e->getMessage());
+        }
+        try {
+            (new SharingService())->deleteSharesOfRemovedDashboards();
+        } catch (\Exception $e) {
+            \Piwik\Log::warning('FeinwerkDashboardSharing: removing shares of removed dashboards failed: ' . $e->getMessage());
         }
     }
 

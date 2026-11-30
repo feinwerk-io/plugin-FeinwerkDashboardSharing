@@ -42,10 +42,35 @@ class Controller extends \Piwik\Plugin\Controller
         $this->checkTokenInUrl();
         Piwik::checkUserIsNotAnonymous();
 
-        API::getInstance()->unshareDashboard(Common::getRequestVar('idShare', 0, 'int'));
+        $result = API::getInstance()->unshareDashboard(Common::getRequestVar('idShare', 0, 'int'));
 
         Json::sendHeaderJSON();
-        return json_encode(array('result' => 'success'));
+        return json_encode(array_merge(array('result' => 'success'), $result));
+    }
+
+    /** The dialog's prefill: the share that sharing this dashboard again updates (API::getShareOfDashboard()). */
+    public function getShareOfDashboard()
+    {
+        Piwik::checkUserIsNotAnonymous();
+        Common::sendHeader('Cache-Control: no-store, no-cache, must-revalidate');
+        Json::sendHeaderJSON();
+        return json_encode(API::getInstance()->getShareOfDashboard(Common::getRequestVar('idDashboard', 0, 'int')));
+    }
+
+    /** Before an update: how many subscribers would stop receiving updates (API::getSharePreview()). */
+    public function getSharePreview()
+    {
+        Piwik::checkUserIsNotAnonymous();
+        Common::sendHeader('Cache-Control: no-store, no-cache, must-revalidate');
+
+        $result = API::getInstance()->getSharePreview(
+            Common::getRequestVar('idDashboard', 0, 'int'),
+            Common::getRequestVar('targetLogins', '', 'string'),
+            Common::getRequestVar('shareToAll', 0, 'int') === 1
+        );
+
+        Json::sendHeaderJSON();
+        return json_encode($result);
     }
 
     public function getMyShares()
@@ -78,10 +103,10 @@ class Controller extends \Piwik\Plugin\Controller
         $this->checkTokenInUrl();
         Piwik::checkUserIsNotAnonymous();
 
-        API::getInstance()->unsubscribe(Common::getRequestVar('idDashboard', 0, 'int'));
+        $result = API::getInstance()->unsubscribe(Common::getRequestVar('idDashboard', 0, 'int'));
 
         Json::sendHeaderJSON();
-        return json_encode(array('result' => 'success'));
+        return json_encode(array_merge(array('result' => 'success'), $result));
     }
 
     public function syncLinkedDashboard()
@@ -157,25 +182,31 @@ class Controller extends \Piwik\Plugin\Controller
         }
 
         $nonce = Common::getRequestVar('nonce', '', 'string');
+        $retry = Common::getRequestVar('retry', 0, 'int') === 1;
         $verified = StaticContainer::get(\Piwik\Plugins\Login\PasswordVerifier::class)->requirePasswordVerifiedRecently([
             'module' => ConnectorInstaller::PLUGIN,
             'action' => 'connectorInstallerRun',
             'nonce' => $nonce,
+            'retry' => $retry ? 1 : 0,
         ]);
         if (!$verified) {
             // Matomo is sending the user to its password page (it returns only when its redirect is off)
             return '';
         }
 
-        $error = Nonce::verifyNonceWithErrorMessage(ConnectorInstaller::NONCE, $nonce);
-        if ($error !== '') {
-            // Matomo's own reason, from its translations (may hold its FAQ link)
-            return $this->renderConnectorInstaller($env, ['ok' => false, 'message' => $error, 'html' => true]);
+        $nonceError = Nonce::verifyNonceWithErrorMessage(ConnectorInstaller::NONCE, $nonce);
+        if ($nonceError !== '') {
+            // An expired nonce or Matomo's referrer check (seen right after its password step, e.g. after an SSO login):
+            // nothing is installed, the page comes back with a fresh button and a short note. A second failure in a row
+            // has a lasting cause (proxy, trusted host, origin): then Matomo's own reason, which may hold its FAQ link.
+            return $retry
+                ? $this->renderConnectorInstaller($env, ['ok' => false, 'message' => $nonceError, 'html' => true])
+                : $this->renderConnectorInstaller($env, null, true);
         }
         Nonce::discardNonce(ConnectorInstaller::NONCE);
 
         $result = ConnectorInstaller::run(
-            $env['present'],
+            ConnectorInstaller::usableFiles($env),
             static function (): void {
                 (new \Piwik\Plugins\CorePluginsAdmin\PluginInstaller())->installOrUpdatePluginFromMarketplace(ConnectorInstaller::CONNECTOR);
             },
@@ -193,8 +224,9 @@ class Controller extends \Piwik\Plugin\Controller
     /**
      * @param array<string, bool> $env
      * @param array{ok: bool, message: string, html: bool}|null $result
+     * @param bool $clickAgain the nonce no longer matched: a fresh button and a short note
      */
-    private function renderConnectorInstaller(array $env, ?array $result): string
+    private function renderConnectorInstaller(array $env, ?array $result, bool $clickAgain = false): string
     {
         $view = new View('@FeinwerkDashboardSharing/connectorInstaller');
         // an admin page without a website: setGeneralVariablesView() needs idSite (the menu entry is reached from
@@ -213,6 +245,9 @@ class Controller extends \Piwik\Plugin\Controller
         $view->installerPhpFloor = ConnectorInstaller::PHP_FLOOR;
         $view->installerPluginsAdmin = $env['pluginsAdmin'];
         $view->installerConsoleCommand = ConnectorInstaller::CONSOLE_COMMAND;
+        $view->installerClickAgain = $clickAgain;
+        // <html lang> and piwik.language: setBasicVariablesView() does not set them on this page
+        $view->language = ConnectorInstaller::pageLanguage();
 
         return $view->render();
     }
