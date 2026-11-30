@@ -267,6 +267,109 @@ class Sharing
         return $idShare;
     }
 
+    /**
+     * Change a share in place (Peter, 2026-11-24: one share per dashboard; sharing again updates it): name, share to
+     * everyone, targets. Subscribers who no longer receive the share lose their subscription, as with deleteShare(): the
+     * link row goes, their copy stays as an ordinary dashboard. One transaction.
+     *
+     * @param string[] $targetLogins as the owner typed them; ignored when $shareToAll
+     * @return int the number of subscriptions that ended
+     */
+    public function updateShare($idShare, $name, $shareToAll, array $targetLogins)
+    {
+        $idShare = (int) $idShare;
+        $targets = $shareToAll ? array() : array_values(array_unique(array_filter(array_map('strval', $targetLogins), 'strlen')));
+        // the user lookups before the transaction, each target once
+        $resolve = $this->resolverFor($targets);
+        $db = Db::get();
+        $db->beginTransaction();
+        try {
+            Db::query(
+                sprintf('UPDATE `%s` SET `name` = ?, `share_to_all` = ? WHERE `idshare` = ?', $this->sharePrefixed),
+                array($name, $shareToAll ? 1 : 0, $idShare)
+            );
+            Db::query(sprintf('DELETE FROM `%s` WHERE `idshare` = ?', $this->targetPrefixed), array($idShare));
+            foreach ($targets as $login) {
+                $db->insert($this->targetPrefixed, array('idshare' => $idShare, 'target_login' => $login));
+            }
+            $losing = $this->losing($idShare, (bool) $shareToAll, $targets, $resolve);
+            foreach ($losing as $link) {
+                Db::query(
+                    sprintf('DELETE FROM `%s` WHERE `idshare` = ? AND `subscriber_login` = ? AND `iddashboard` = ?', $this->linkPrefixed),
+                    array($idShare, $link['subscriber_login'], (int) $link['iddashboard'])
+                );
+            }
+            $db->commit();
+        } catch (\Exception $e) {
+            $db->rollBack();
+            throw $e;
+        }
+
+        return count($losing);
+    }
+
+    /**
+     * The subscriptions of a share that would end if its recipients became $shareToAll / $targetLogins (read only;
+     * updateShare() ends them). Matched as getSharesAvailableTo() does (LoginMatch).
+     *
+     * @param string[] $targetLogins
+     * @return array<array{subscriber_login:string, iddashboard:int}>
+     */
+    public function getSubscribersLosingAccess($idShare, $shareToAll, array $targetLogins)
+    {
+        return $this->losing($idShare, (bool) $shareToAll, $targetLogins, $this->resolverFor($shareToAll ? array() : $targetLogins));
+    }
+
+    /** @param callable(string): string $resolve */
+    private function losing($idShare, bool $shareToAll, array $targetLogins, callable $resolve)
+    {
+        $links = Db::fetchAll(
+            sprintf('SELECT `subscriber_login`, `iddashboard` FROM `%s` WHERE `idshare` = ?', $this->linkPrefixed),
+            array((int) $idShare)
+        );
+
+        return array_values(array_filter($links, static function ($link) use ($shareToAll, $targetLogins, $resolve) {
+            return !LoginMatch::staysTargeted((string) $link['subscriber_login'], $shareToAll, $targetLogins, $resolve);
+        }));
+    }
+
+    /**
+     * The Matomo user each target login resolves to, looked up once per distinct target (not once per subscriber and
+     * target): Matomo's own lookup (UsersManager\Model::getUser) decides, with its rules for logins in another case.
+     *
+     * @param string[] $targetLogins
+     * @return callable(string): string
+     */
+    private function resolverFor(array $targetLogins)
+    {
+        $resolved = array();
+        foreach (array_unique(array_map('strval', $targetLogins)) as $target) {
+            $resolved[$target] = (string) call_user_func($this->canonicalLogin, $target);
+        }
+        $canonical = $this->canonicalLogin;
+
+        return static function (string $login) use ($resolved, $canonical): string {
+            return array_key_exists($login, $resolved) ? $resolved[$login] : (string) $canonical($login);
+        };
+    }
+
+    /**
+     * Login and id of every dashboard Matomo stores (its user_dashboard table, read only), for the clean-up of shares
+     * whose source dashboard is gone. Only those two columns: no layouts.
+     *
+     * @return array<array{login:string, iddashboard:int}>
+     */
+    public function getAllDashboardKeys()
+    {
+        return Db::fetchAll(sprintf('SELECT `login`, `iddashboard` FROM `%s`', Common::prefixTable('user_dashboard')));
+    }
+
+    /** Every share of every owner, oldest first (for the clean-up of shares whose source dashboard is gone). */
+    public function getAllShares()
+    {
+        return Db::fetchAll(sprintf('SELECT `idshare`, `owner_login`, `iddashboard` FROM `%s` ORDER BY `idshare`', $this->sharePrefixed));
+    }
+
     public function getShare($idShare)
     {
         return Db::fetchRow(
@@ -275,10 +378,111 @@ class Sharing
         );
     }
 
+    /**
+     * The targets of several shares in one query (getMyShares lists many shares).
+     *
+     * @param int[] $idShares
+     * @return array<int, string[]> targets by share id, in the order getTargets() returns them; shares without targets
+     *                              are missing
+     */
+    public function getTargetsForShares(array $idShares)
+    {
+        $ids = self::ids($idShares);
+        if (!$ids) {
+            return array();
+        }
+        $rows = Db::fetchAll(sprintf(
+            'SELECT `idshare`, `target_login` FROM `%s` WHERE `idshare` IN (%s) ORDER BY `idshare`, `target_login`',
+            $this->targetPrefixed,
+            implode(',', $ids)
+        ));
+        $result = array();
+        foreach ($rows as $row) {
+            $result[(int) $row['idshare']][] = $row['target_login'];
+        }
+
+        return $result;
+    }
+
+    /**
+     * The subscriber counts of several shares in one query.
+     *
+     * @param int[] $idShares
+     * @return array<int, int> count by share id; shares without subscribers are missing
+     */
+    public function getSubscriberCounts(array $idShares)
+    {
+        $ids = self::ids($idShares);
+        if (!$ids) {
+            return array();
+        }
+        $rows = Db::fetchAll(sprintf(
+            'SELECT `idshare`, COUNT(*) AS `subscribers` FROM `%s` WHERE `idshare` IN (%s) GROUP BY `idshare`',
+            $this->linkPrefixed,
+            implode(',', $ids)
+        ));
+        $result = array();
+        foreach ($rows as $row) {
+            $result[(int) $row['idshare']] = (int) $row['subscribers'];
+        }
+
+        return $result;
+    }
+
+    /**
+     * The shares $subscriberLogin has subscribed to, in one query; compared exactly as isSubscribed() does.
+     *
+     * @return int[] share ids
+     */
+    public function getSubscribedShareIds($subscriberLogin)
+    {
+        $rows = Db::fetchAll(
+            sprintf('SELECT `idshare`, `subscriber_login` FROM `%s` WHERE `subscriber_login` = ?', $this->linkPrefixed),
+            array($subscriberLogin)
+        );
+
+        return array_values(array_unique(array_map('intval', array_column(
+            LoginMatch::rowsOf($rows, 'subscriber_login', (string) $subscriberLogin),
+            'idshare'
+        ))));
+    }
+
+    /**
+     * Login and id of the dashboards Matomo stores for these logins (its user_dashboard table, read only), in one query:
+     * whether a share's source dashboard still exists.
+     *
+     * @param string[] $logins
+     * @return array<array{login:string, iddashboard:int}>
+     */
+    public function getDashboardKeysOf(array $logins)
+    {
+        $logins = array_values(array_unique(array_map('strval', $logins)));
+        if (!$logins) {
+            return array();
+        }
+
+        return Db::fetchAll(
+            sprintf(
+                'SELECT `login`, `iddashboard` FROM `%s` WHERE `login` IN (%s)',
+                Common::prefixTable('user_dashboard'),
+                implode(',', array_fill(0, count($logins), '?'))
+            ),
+            $logins
+        );
+    }
+
+    /** @return int[] positive share ids, each once */
+    private static function ids(array $idShares)
+    {
+        return array_values(array_unique(array_filter(array_map('intval', $idShares), static function ($id) {
+            return $id > 0;
+        })));
+    }
+
     public function getTargets($idShare)
     {
         $rows = Db::fetchAll(
-            sprintf('SELECT `target_login` FROM `%s` WHERE `idshare` = ?', $this->targetPrefixed),
+            sprintf('SELECT `target_login` FROM `%s` WHERE `idshare` = ? ORDER BY `target_login`', $this->targetPrefixed),
             array((int) $idShare)
         );
         return array_map(function ($r) { return $r['target_login']; }, $rows);

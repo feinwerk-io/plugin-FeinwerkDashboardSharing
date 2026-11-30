@@ -75,7 +75,11 @@ class ShareVisibilityTest extends TestCase
             array('idshare' => '1', 'owner_login' => 'bob', 'iddashboard' => '4', 'name' => 'From bob', 'share_to_all' => '1'),
             array('idshare' => '2', 'owner_login' => 'eve', 'iddashboard' => '2', 'name' => 'From eve', 'share_to_all' => '1'),
         ));
-        $sharing->method('isSubscribed')->willReturn(false);
+        $sharing->method('getSubscribedShareIds')->willReturn(array());
+        $sharing->method('getDashboardKeysOf')->willReturn(array(
+            array('login' => 'bob', 'iddashboard' => '4'),
+            array('login' => 'eve', 'iddashboard' => '2'),
+        ));
         // alice's copies: dashboard 8 mirrors bob's share 1, dashboard 9 mirrors eve's share 2
         $sharing->method('getLink')->willReturnCallback(function ($login, $id) {
             return $login === 'alice' && in_array($id, array(8, 9), true) ? array('idshare' => $id === 8 ? '1' : '2') : false;

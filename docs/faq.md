@@ -8,11 +8,15 @@ Only users who can see at least one of your websites, whether you share it with 
 
 __What do recipients get?__
 
-Their own copy of the dashboard, marked with a people icon in the dashboard menu. The copy is read-only and is synchronised with your original every time it is opened.
+Their own copy of the dashboard, marked with a people icon in the dashboard menu. The copy is read-only and is synchronised with your original every time it is opened. A widget setting they change, such as the number of rows, applies only while the copy is open.
 
 __Do recipients see data of websites they cannot access?__
 
 No. Only the widgets and their layout are shared. Every recipient sees the numbers with their own Matomo permissions, so only for websites they can access.
+
+__Can I change who receives a shared dashboard?__
+
+Yes. Open the dashboard and click *Share dashboard*: the dialog shows whether and with whom it is shared. Change the recipients and click *Update share*. A dashboard has one share. If colleagues would stop receiving updates, the dialog asks first, and their copy stays as an ordinary dashboard.
 
 __What happens when I stop sharing or remove the original?__
 

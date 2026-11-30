@@ -29,6 +29,7 @@ class DeletedUsersCleanupTest extends IntegrationTestCase
         $sharing->install();
         $this->createWebsites(1);
         $this->createUser('bob', array(1));
+        $this->createDashboards('bob', 2); // the shares below are of bob's dashboard 2: activation keeps shares of live dashboards
 
         $ghostShare = $sharing->createShare('ghost', 4, 'Gone owner', true, [], '2026-10-15 10:00:00');
         $bobShare = $sharing->createShare('bob', 2, 'Kept', false, ['ghost', 'bob2'], '2026-10-15 10:00:00');
@@ -61,6 +62,7 @@ class DeletedUsersCleanupTest extends IntegrationTestCase
         $sharing->install();
         $this->createWebsites(1);
         $this->createUser('bob', array(1));
+        $this->createDashboards('bob', 2); // the shares below are of bob's dashboard 2: activation keeps shares of live dashboards
 
         $forCarl = $sharing->createShare('bob', 2, 'For Carl', false, ['Carl', 'bob'], '2026-10-15 10:00:00');
         $sharing->createLink('carl', 3, $forCarl);
@@ -78,6 +80,7 @@ class DeletedUsersCleanupTest extends IntegrationTestCase
         $sharing->install();
         $this->createWebsites(1);
         $this->createUser('bob', array(1));
+        $this->createDashboards('bob', 2); // the shares below are of bob's dashboard 2: activation keeps shares of live dashboards
         $this->createUser('dora', array(1));
         if (empty((new \Piwik\Plugins\UsersManager\Model())->getUser('DORA'))) {
             $this->markTestSkipped('the test database compares logins case-sensitively');
@@ -90,5 +93,14 @@ class DeletedUsersCleanupTest extends IntegrationTestCase
         $this->assertSame(['DORA'], $sharing->getTargets($forDora));
         $available = array_map('intval', array_column($sharing->getSharesAvailableTo('dora'), 'idshare'));
         $this->assertSame([(int) $forDora], $available, 'Matomo\'s own user lookup resolves "DORA" to dora');
+    }
+
+    /** Dashboards 1 to $count of $login, so that shares of them are not shares of removed dashboards. */
+    private function createDashboards(string $login, int $count): void
+    {
+        $dashboards = new \Piwik\Plugins\Dashboard\Model();
+        for ($i = 0; $i < $count; $i++) {
+            $dashboards->createNewDashboardForUser($login, 'D' . ($i + 1), '{}');
+        }
     }
 }

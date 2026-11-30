@@ -13,27 +13,32 @@ var triggered = [];
 var classes = {};
 var texts = [];   // every text set through $(...).text(value)
 var failing = {}; // action -> true: that request fails (Matomo 6 answers errors with HTTP 400/500)
+var sortableCalls = []; // what the plugin asked of Matomo's widget sorting ('disable' / 'enable')
 var handlers = {}; // event name -> the last handler bound with $(...).on(name, fn) (hashchange, widget:create, ...)
 function jq() {
     var o = function () { return o; };
     var methods = ['find', 'first', 'each', 'on', 'one', 'attr', 'append', 'prepend', 'after',
         'before', 'next', 'remove', 'text', 'hide', 'show', 'empty', 'css', 'dashboard', 'data',
-        'map', 'filter', 'val', 'prop', 'is'];
+        'map', 'filter', 'val', 'prop', 'is', 'off', 'toggleClass', 'sortable'];
     methods.forEach(function (m) { o[m] = function () { return o; }; });
     o.length = 0;
     o.attr = function (name, value) { return arguments.length > 1 ? o : ''; }; // setter chains like jQuery
     o.on = function (name, fn) { if (typeof name === 'string' && typeof fn === 'function') { handlers[name] = fn; } return o; };
     o.val = function () { return ''; };
     o.is = function () { return false; };
+    o.hasClass = function () { return false; };
     o.dashboard = function () { return ''; };
     o.addClass = function (c) { classes[c] = true; return o; };
     o.removeClass = function (c) { delete classes[c]; return o; };
     o.trigger = function (name) { triggered.push(name); return o; };
+    o.sortable = function (cmd) { sortableCalls.push(cmd); return o; };
     o.text = function (t) { if (t !== undefined) { texts.push(t); } return o; };
     return o;
 }
 var $ = function (arg) { if (typeof arg === 'function') { arg(); return; } return jq(); };
 $.extend = Object.assign;
+var prefilters = []; // what the plugin registered with jQuery's $.ajaxPrefilter
+$.ajaxPrefilter = function (fn) { prefilters.push(fn); };
 global.window = {};
 window.console = console;
 window.$ = $; window.jQuery = $;
@@ -44,6 +49,7 @@ var linkInfoCalls = 0;
 var linkInfoMode = 'answer'; // 'hang': getLinkInfo never settles, as Matomo's ajaxHelper does for an aborted request
 var lostLinkInfo = [];       // the fail callbacks a hanging getLinkInfo registered on its request handle
 var lastAbortable = {};      // action -> the abortable flag the plugin set before sending
+var quietErrors = {};        // action -> true when the plugin replaced Matomo's error box (setErrorCallback(null))
 var syncCalls = 0;
 var page = { category: 'Dashboard_Dashboard', subcategory: '1' }; // the URL hash parameters of the current page
 window.broadcast = {
@@ -59,6 +65,7 @@ window.ajaxHelper = function () {
             if (p && p.idDashboard !== undefined) { idDashboard = String(p.idDashboard); }
         },
         withTokenInUrl: function () {}, setFormat: function () {},
+        setErrorCallback: function (cb) { if (cb === null) { quietErrors[action] = true; } },
         send: function () {
             lastAbortable[action] = self.abortable;
             if (action === 'getLinkInfo' && linkInfoMode === 'hang') {
@@ -77,7 +84,7 @@ window.ajaxHelper = function () {
     };
     return self;
 };
-global._pk_translate = function (k) { return k; };
+global._pk_translate = function (k, p) { return p && p.length ? k + '(' + p.join('|') + ')' : k; };
 window.setTimeout = function (fn) { return setTimeout(fn, 0); };
 window.clearTimeout = function (t) { return clearTimeout(t); };
 window.MutationObserver = function () { return { observe: function () {} }; };
@@ -110,6 +117,16 @@ assert(triggered.indexOf('fwsh:readonlychange') === -1, 'no event when state unc
 FS.setReadOnlyMarker(true); FS.setReadOnlyMarker(true);
 assert(triggered.filter(function (t) { return t === 'fwsh:readonlychange'; }).length === 1, 'same value twice fires once');
 FS.setReadOnlyMarker(false);
+// W1 (Peter, 2026-11-24): a synced copy is read-only for real: the page carries a marker for the stylesheet (it hides
+// Manage Dashboard's layout entries, outside the widget area) and the widgets can no longer be dragged
+sortableCalls.length = 0;
+FS.setReadOnlyMarker(true);
+assert(classes['fwsh-readonlyDashboard'] === true, 'page marker set on a copy');
+assert(sortableCalls.indexOf('disable') !== -1, 'dragging switched off on a copy');
+sortableCalls.length = 0;
+FS.setReadOnlyMarker(false);
+assert(!classes['fwsh-readonlyDashboard'], 'page marker gone on an own dashboard');
+assert(sortableCalls.indexOf('enable') !== -1, 'dragging back on an own dashboard');
 console.log('SMOKE OK: read-only marker');
 
 // "synced" marker in the dashboard menu: Matomo 5's reporting menu links carry the dashboard id in the hash
@@ -141,7 +158,7 @@ setTimeout(function () {
     assert(triggered.indexOf('fwsh:synced') !== -1, 'a successful auto-sync is announced (fwsh:synced): ' + JSON.stringify(triggered));
     console.log('SMOKE OK: bootstrap + async callback chain ran with no error');
 
-    // A failed list request (share dialog: users + my shares, import panel: available shares) must show the error
+    // A failed list request (share dialog: users + other shares, import panel: available shares) must show the error
     // hint instead of ending in an unhandled promise rejection (process handler above exits 1).
     failing = { getShareableUsers: true, getMyShares: true, getAvailableShares: true };
     texts.length = 0;
@@ -191,6 +208,9 @@ function placementsDuring(slotPresent, run, areaMissing) {
             o.before = function () { placed.push('before ' + arg); return o; };
             o.append = function () { placed.push('append ' + arg); return o; };
             o.empty = function () { placed.push('empty ' + arg); return o; };
+        }
+        if (arg === '#fwshLinked') {
+            o.remove = function () { placed.push('remove ' + arg); return o; };
         }
         return o;
     };
@@ -243,9 +263,12 @@ function topBarChecks() {
         assert(early.indexOf('append #fwsh-topcontrol-slot') === -1, 'no buttons before getLinkInfo has answered: ' + JSON.stringify(early));
         setTimeout(function () {
             assert(FS.readOnly === true, 'dashboard 2 is a synced copy');
+            // UI review 2026-11-24 #7 (Peter: "Dem UI-Review folgen"): on a confirmed copy the bar keeps Import only
             var after = placementsDuring(true, function () { handlers['widget:create']({}, { uniqueId: 'w3' }); });
-            assert(after.indexOf('append #fwsh-topcontrol-slot') === -1, 'no buttons on the copy after the answer either: ' + JSON.stringify(after));
-            console.log('SMOKE OK: no buttons flash up on a synced copy');
+            assert(buttonsPlaced(after) === 1, 'on the copy after the answer: only the import button: ' + JSON.stringify(after));
+            assert(JSON.stringify(FS.topControlsFor(true)) === '["import"]' && JSON.stringify(FS.topControlsFor(false)) === '["share","import"]',
+                'a copy gets Import only, an own dashboard Share and Import');
+            console.log('SMOKE OK: no share button on a synced copy, Import stays');
             lateAnswerCheck();
         }, 60);
     }, 60);
@@ -273,7 +296,222 @@ function buttonsPlaced(placed) {
 
 // Matomo 5.14 and 6 abort every queued request on a period, date or segment change; Matomo 5.0 cannot be told otherwise,
 // and its ajaxHelper then neither resolves nor rejects. The buttons must still come.
+// Peter, 2026-11-24 (P4b): the buttons register with the shared top-bar fit (javascripts/fwtopbar.js, tested by
+// tests/jsTopBar.js) as one item after Dashboard Segment's button; its set() makes both compact or full.
+function compactChecks() {
+    var registered = [];
+    window.fwTopBar = { register: function (item) { registered.push(item); } };
+    FS.readOnly = false; // runs last: dashboard 5 is confirmed as the user's own (see failedLinkInfoChecks)
+    var origQ = window.$;
+    var toggled = [];
+    window.$ = function (arg) {
+        var o = origQ(arg);
+        if (arg === '#fwsh-topcontrol-slot') {
+            Object.defineProperty(o, 'length', { value: 1 });
+            o.find = function (sel) {
+                var c = origQ(sel);
+                if (sel === '.fwsh-topControl') {
+                    Object.defineProperty(c, 'length', { value: 2 });
+                    c[0] = { nodeType: 1 };
+                    c.toggleClass = function (cls, on) { toggled.push(cls + ':' + on); return c; };
+                }
+                return c;
+            };
+        }
+        return o;
+    };
+    window.$.extend = origQ.extend;
+    try { FS.injectShareControls(); } finally { window.$ = origQ; }
+    assert(registered.length === 1 && registered[0].order === 20 && registered[0].el, 'one registration, order 20: ' + JSON.stringify(registered));
+    window.$ = function (arg) {
+        var o = origQ(arg);
+        if (arg === '#fwsh-topcontrol-slot') {
+            o.find = function (sel) {
+                var c = origQ(sel);
+                c.toggleClass = function (cls, on) { toggled.push(cls + ':' + on); return c; };
+                return c;
+            };
+        }
+        return o;
+    };
+    window.$.extend = origQ.extend;
+    try { registered[0].set(true); registered[0].set(false); } finally { window.$ = origQ; }
+    assert(JSON.stringify(toggled) === '["fwsh-topControl--compact:true","fwsh-topControl--compact:false"]', 'set() switches both: ' + JSON.stringify(toggled));
+    delete window.fwTopBar;
+    console.log('SMOKE OK: the buttons register with the shared top-bar fit, after Dashboard Segment');
+}
+
+// F3 (Peter, 2026-11-24): the dialog of a shared dashboard opens with its recipients. A recipient the list shows gets
+// its tick; every other one (typed logins, a list that non-admins never see) goes into the login field, so opening the
+// dialog and pressing Update never drops a recipient. Reading the form back gives the same recipients.
+function prefillChecks() {
+    assert(typeof FS.splitTargets === 'function' && typeof FS.collectTargets === 'function', 'target helpers published');
+    var split = FS.splitTargets(['bob', 'Carol', 'dave'], ['bob', 'carol', 'erin']);
+    assert(JSON.stringify(split.checked) === '["bob"]', 'listed recipients are ticked: ' + JSON.stringify(split.checked));
+    assert(split.typed === 'Carol, dave', 'the others go into the login field as typed: ' + split.typed);
+    var none = FS.splitTargets(['bob', 'carol'], []);
+    assert(none.checked.length === 0 && none.typed === 'bob, carol', 'without a user list every recipient is typed');
+    assert(JSON.stringify(FS.collectTargets(split.checked, split.typed)) === '["bob","Carol","dave"]', 'the round trip keeps every recipient');
+    assert(JSON.stringify(FS.collectTargets(['bob'], ' bob , ,carol ')) === '["bob","carol"]', 'typed logins are trimmed, empty and repeated ones dropped');
+    console.log('SMOKE OK: the share dialog keeps every recipient of a shared dashboard');
+}
+
+// UI review 2026-11-24 #2: Stop sharing on the open dashboard's own share turns the form back into a new share (button
+// Share, the next save says where recipients find it); stopping another dashboard's share leaves the form as it is.
+function unshareFormChecks() {
+    assert(typeof FS.shareAfterUnshare === 'function', 'shareAfterUnshare published');
+    var mine = { idshare: 7, iddashboard: 4 };
+    assert(FS.shareAfterUnshare(mine, { idshare: 7, iddashboard: 4 }) === null, 'own share stopped: the form is a new share again');
+    assert(FS.shareAfterUnshare(mine, { idshare: 3, iddashboard: 9 }) === mine, 'another dashboard\'s share: unchanged');
+    assert(FS.shareAfterUnshare(mine, { idshare: 5, iddashboard: 4 }) === mine, 'an older duplicate of this dashboard: the form keeps its share');
+    assert(FS.shareAfterUnshare(null, { idshare: 3, iddashboard: 9 }) === null, 'not shared: stays not shared');
+    assert(FS.shareAfterUnshare({ idshare: 7 }, { idshare: 7, iddashboard: 4 }) === null, 'a share just saved (only its id known) counts too');
+    console.log('SMOKE OK: stopping the open dashboard\'s share resets the form');
+}
+
+// UI review 2026-11-24 #5 (Peter: "Dem UI-Review folgen und umsetzen"): the dialog first says whether and with whom
+// this dashboard is shared; the user's other shares are folded below the form.
+function shareStatusChecks() {
+    assert(typeof FS.shareStatusText === 'function' && typeof FS.otherShares === 'function', 'status helpers published');
+    var t = FS.shareStatusText({ idshare: 7, share_to_all: 0, targets: ['bob', 'Carol'], subscribers: 2 });
+    assert(t.indexOf('FeinwerkDashboardSharing_ShareStatusWith') !== -1 && t.indexOf('bob, Carol') !== -1 && t.indexOf('FeinwerkDashboardSharing_Subscribers') !== -1,
+        'shared with logins: names them and the subscribers: ' + t);
+    // a login stays exactly as typed in the status text (a copied login must match): the line breaks are kept out by
+    // markup, not by changing the characters
+    assert(FS.shareStatusText({ idshare: 7, share_to_all: 0, targets: ['fwsh-b'], subscribers: 0 }).indexOf('fwsh-b') !== -1,
+        'a login keeps its hyphen');
+    var all = FS.shareStatusText({ idshare: 7, share_to_all: 1, targets: [], subscribers: 0 });
+    assert(all.indexOf('FeinwerkDashboardSharing_ShareStatusAll') !== -1, 'shared with everyone: ' + all);
+    var shares = [{ idshare: 9, iddashboard: 2 }, { idshare: 7, iddashboard: 4 }, { idshare: 5, iddashboard: 4 }];
+    assert(JSON.stringify(FS.otherShares(shares, { idshare: 7 }).map(function (x) { return x.idshare; })) === '[9,5]',
+        'other shares: all but the one the form shows (an older duplicate of this dashboard stays listed)');
+    assert(FS.otherShares(shares, null).length === 3, 'a dashboard that is not shared: every share is another one');
+    assert(FS.otherShares(null, null).length === 0, 'no list: nothing');
+    console.log('SMOKE OK: the share dialog says first whether this dashboard is shared, other shares folded');
+}
+
+// Peter, 2026-11-29 ("beides wie empfohlen umsetzen"): on a synced copy a changed widget setting (row count, chart type)
+// applies for the moment, but Matomo's request that would save the copy's layout is cancelled before it goes out. Only
+// that request: Set as default, other modules and an own dashboard are untouched.
+function saveLockChecks(done) {
+    assert(prefilters.length === 1, 'one jQuery prefilter registered: ' + prefilters.length);
+    function cancelled(url, data) {
+        var aborted = false;
+        prefilters[0]({ url: url, data: data || '' }, {}, { abort: function () { aborted = true; } });
+        return aborted;
+    }
+    var save = 'index.php?module=Dashboard&action=saveLayout&idDashboard=2&idSite=1&period=day&date=yesterday';
+    page = { category: 'Dashboard_Dashboard', subcategory: '2' };
+    FS.setReadOnlyMarker(false);
+    FS.readOnly = false;
+    assert(!cancelled(save), 'nothing is cancelled before getLinkInfo has confirmed the copy');
+    FS.enterDashboard();
+    setTimeout(function () {
+        assert(FS.readOnly === true, 'dashboard 2 is confirmed as a synced copy');
+        assert(cancelled(save), 'the copy\'s layout save is cancelled');
+        assert(cancelled('?module=Dashboard&action=saveLayout&idDashboard=2'), 'also without index.php and the other parameters');
+        assert(!cancelled('index.php?module=Dashboard&action=saveLayoutAsDefault&idDashboard=2'), 'Set as default stays');
+        assert(!cancelled('index.php?module=Dashboard&action=saveLayout&idDashboard=5'), 'another dashboard\'s save stays');
+        assert(!cancelled('index.php?module=API&method=Dashboard.saveLayout&idDashboard=2'), 'Matomo\'s API is not the page\'s save');
+        assert(!cancelled('index.php?module=FeinwerkDashboardSharing&action=getLinkInfo&idDashboard=2'), 'the plugin\'s own requests stay');
+        page = { category: 'Dashboard_Dashboard', subcategory: '3' };
+        FS.enterDashboard();
+        setTimeout(function () {
+            assert(FS.readOnly === false, 'dashboard 3 is the user\'s own');
+            assert(!cancelled('index.php?module=Dashboard&action=saveLayout&idDashboard=3'), 'an own dashboard saves as before');
+            assert(!cancelled(save), 'after leaving the copy, nothing about it is cancelled any more');
+            console.log('SMOKE OK: on a synced copy the layout save is cancelled, nothing else');
+            done();
+        }, 60);
+    }, 60);
+}
+
+// Pre-release review 2026-11-30 #2: Share always asks the server first (getSharePreview), so a failed prefill never
+// overwrites an existing share without the question; the answer decides: a new share, an update, or ask first.
+function previewDecisionChecks() {
+    assert(typeof FS.afterPreview === 'function', 'afterPreview published');
+    assert(FS.afterPreview({ idshare: null, losingUpdates: 0 }, null) === 'new', 'no share yet: create it');
+    assert(FS.afterPreview({ idshare: 7, losingUpdates: 0 }, { idshare: 7 }) === 'update', 'the share the form shows: update');
+    assert(FS.afterPreview({ idshare: 7, losingUpdates: 2 }, { idshare: 7 }) === 'ask', 'subscribers would be dropped: ask first');
+    // full UI review 2026-11-30: the form did not show this share (its read failed): never save over it, show it first
+    assert(FS.afterPreview({ idshare: 7, losingUpdates: 0 }, null) === 'reload', 'a share the form did not know: show it, do not save');
+    assert(FS.afterPreview({ idshare: 9, losingUpdates: 0 }, { idshare: 7 }) === 'reload', 'another share than the form shows: show it');
+    assert(FS.afterPreview(null) === 'error' && FS.afterPreview('<html>') === 'error', 'no usable answer: an error, never save blindly');
+    console.log('SMOKE OK: Share asks the server before it saves');
+}
+
+// Pre-release review 2026-11-30 #3: leaving a copy for an own dashboard whose check gets lost: widgets that render
+// meanwhile do not bring the copy's banner back, and the fallback to "own" removes it.
+function leaveCopyChecks(done) {
+    FS.setReadOnlyMarker(false);
+    FS.readOnly = false;
+    linkInfoMode = 'answer';
+    page = { category: 'Dashboard_Dashboard', subcategory: '2' };
+    placementsDuring(true, function () { handlers.hashchange(); });
+    setTimeout(function () {
+        assert(FS.readOnly === true, 'on the copy');
+        linkInfoMode = 'hang';
+        lostLinkInfo.length = 0;
+        page = { category: 'Dashboard_Dashboard', subcategory: '3' };
+        var meanwhile = placementsDuring(true, function () {
+            handlers.hashchange();
+            handlers['widget:create']({}, { uniqueId: 'w9' });
+        });
+        assert(meanwhile.indexOf('before #dashboardWidgetsArea') === -1, 'no copy banner on the next dashboard while its check runs: ' + JSON.stringify(meanwhile));
+        linkInfoMode = 'answer';
+        var removed = [];
+        function loseAll(left) {
+            if (!left) {
+                assert(FS.readOnly === false, 'the lost check falls back to an own dashboard');
+                assert(removed.indexOf('remove #fwshLinked') !== -1, 'the fallback removes a leftover banner: ' + JSON.stringify(removed));
+                console.log('SMOKE OK: leaving a copy leaves no banner behind');
+                done();
+                return;
+            }
+            linkInfoMode = 'hang';
+            var before = lostLinkInfo.length;
+            removed = removed.concat(placementsDuring(true, function () { lostLinkInfo[lostLinkInfo.length - 1]({ statusText: 'abort', status: 0 }); }));
+            setTimeout(function () {
+                setTimeout(function () { loseAll(lostLinkInfo.length > before ? left - 1 : 0); }, 1700);
+            }, 10);
+        }
+        loseAll(3);
+    }, 60);
+}
+
+// W5: after subscribing, the page opens the new copy (the menu needs a reload to list it).
+function openCopyChecks() {
+    assert(typeof FS.hashForDashboard === 'function', 'hashForDashboard published');
+    assert(FS.hashForDashboard('#?idSite=3&period=day&date=2026-11-22&category=Dashboard_Dashboard&subcategory=1', 7)
+        === '#?idSite=3&period=day&date=2026-11-22&category=Dashboard_Dashboard&subcategory=7', 'the subcategory becomes the copy');
+    assert(FS.hashForDashboard('#?subcategory=12&idSite=3', 7) === '#?subcategory=7&idSite=3', 'also as the first parameter');
+    assert(FS.hashForDashboard('#?idSite=3&period=day', 7) === '#?idSite=3&period=day&category=Dashboard_Dashboard&subcategory=7', 'added where missing');
+    assert(FS.hashForDashboard('', 7) === '#?category=Dashboard_Dashboard&subcategory=7', 'an empty hash');
+    console.log('SMOKE OK: after subscribing the page opens the new copy');
+}
+
+// Failed requests: the plugin shows its own text by action and status, never Matomo's error box.
+function errorTextChecks() {
+    prefillChecks();
+    openCopyChecks();
+    unshareFormChecks();
+    previewDecisionChecks();
+    shareStatusChecks();
+    assert(typeof FS.errorText === 'function', 'errorText published');
+    assert(FS.errorText('subscribeToShare', { status: 404 }) === 'FeinwerkDashboardSharing_ErrorShareGone', 'subscribe 404');
+    assert(FS.errorText('subscribeToShare', { status: 409 }) === 'FeinwerkDashboardSharing_ErrorConflict', 'subscribe 409');
+    assert(FS.errorText('shareDashboard', { status: 404 }) === 'FeinwerkDashboardSharing_ErrorDashboardGone', 'share 404');
+    assert(FS.errorText('unshareDashboard', { status: 404 }) === 'FeinwerkDashboardSharing_ShareError', 'other 404: generic');
+    assert(FS.errorText('shareDashboard', { status: 500 }) === 'FeinwerkDashboardSharing_ShareError', '500: generic');
+    assert(FS.errorText('shareDashboard', undefined) === 'FeinwerkDashboardSharing_ShareError', 'no request: generic');
+    ['getMyShares', 'getShareableUsers', 'getAvailableShares', 'getLinkInfo'].forEach(function (action) {
+        assert(quietErrors[action] === true, action + ' replaces Matomo\'s error box');
+    });
+    console.log('SMOKE OK: own error texts by status, Matomo\'s error box replaced');
+}
+
 function lostAnswerChecks() {
+    errorTextChecks();
     FS.setReadOnlyMarker(false);
     FS.readOnly = false;
     page = { category: 'Dashboard_Dashboard', subcategory: '3' };
@@ -364,5 +602,7 @@ function failedLinkInfoChecks() {
         assert(buttonsPlaced(noArea) === 2, 'top bar buttons without the widget area: ' + JSON.stringify(noArea));
         assert(placementsDuring(false, FS.injectShareControls, true).length === 0, 'no slot and no widget area: nothing');
         console.log('SMOKE OK: failed getLinkInfo and an empty dashboard still get the buttons');
+        compactChecks();
+        saveLockChecks(function () { leaveCopyChecks(function () {}); });
     }, 60);
 }

@@ -1,5 +1,39 @@
 # Changelog
 
+## 5.4.0
+
+- A dashboard has one share: sharing it again updates that share instead of adding a second one. The share dialog
+  opens with the current name and recipients, asks before subscribers would stop receiving updates, and confirms when
+  it has saved (for a new share it says where your colleagues find it).
+- On a synced copy, widgets can no longer be moved, closed or minimised, a changed widget setting such as the number
+  of rows applies only while the copy is open, and Manage Dashboard offers only what does not change the copy's content,
+  such as Create new dashboard, Export dashboard and Remove dashboard.
+- The page that installs the Feinwerk Connector (Administration, super users only) shows its progress, takes no second
+  click, offers a fresh button when Matomo's security check has expired, and follows your language.
+- API for scripts and AI assistants: every method describes its parameters and answers. Stop sharing and Unsubscribe
+  answer 404 for an id that is not one of yours and report what changed, Unsubscribe can be tried first with
+  `dryRun=1`, and the new methods `getShareOfDashboard` and `getSharePreview` show a share and what an update would do.
+  Listing your shares no longer deletes anything; shares of removed dashboards are cleaned up once a day.
+- The share and import dialogs and the notice on a synced copy use Matomo's own buttons, checkboxes and info notice,
+  in light and dark mode. The share dialog first says whether the open dashboard is shared and with whom, then shows
+  the form; your other shares are folded below it. The import dialog explains what subscribing does, and after
+  subscribing the new copy opens and its notice confirms it. Import dashboard stays in the top bar on a synced copy, and
+  the buttons there also open with the space bar.
+- API error messages name the parameter, its value and the method that lists the valid values; `getMyShares` and
+  `getAvailableShares` also say when a share was created. The documentation of the list methods says how to get more
+  than Matomo's default of 100 entries (`filter_limit=-1`).
+- The share and import dialogs load faster with many shares: they read the details of all shares at once.
+- The share and import dialogs now work with the keyboard and screen readers: the focus moves into them, Escape closes
+  them and the focus returns to the button that opened them.
+- Stop sharing and Unsubscribe ask once before they act and say what happens: after Stop sharing, subscribers keep their
+  copy, but it no longer updates.
+- A missing recipient or a failed action now shows a message inside the dialog or notice that names the cause, instead
+  of Matomo's general error box.
+- The lists in the dialogs show a loading note, the link in the notice of a synced copy and its menu icon are easier to
+  read, and the suggested share name follows your language.
+- When Matomo's bar at the top would otherwise need a second row, the buttons Share dashboard and Import dashboard show
+  only their icons; the label appears in the tooltip.
+
 ## 5.3.0
 
 - The plugin now speaks French, Spanish and Italian as well as English and German.

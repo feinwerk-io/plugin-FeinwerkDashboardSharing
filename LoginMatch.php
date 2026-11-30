@@ -39,6 +39,28 @@ final class LoginMatch
     }
 
     /**
+     * Whether a subscriber still receives a share after its owner changed the recipients: always for a share to
+     * everyone, otherwise when one of the targets belongs to the subscriber (targetIs(), so a target typed in another
+     * case still counts).
+     *
+     * @param string[] $targets the share's target logins as the owner typed them
+     * @param callable(string): string $canonicalLogin
+     */
+    public static function staysTargeted(string $subscriber, bool $shareToAll, array $targets, callable $canonicalLogin): bool
+    {
+        if ($shareToAll) {
+            return true;
+        }
+        foreach ($targets as $target) {
+            if (self::targetIs((string) $target, $subscriber, $canonicalLogin)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * A row found by the login of a deleted user (owner, target or subscriber) goes with that user when its login is
      * exactly the login the deletion named or the user's stored login, or when Matomo resolves it to no user or to the
      * deleted user. It stays only when it belongs to another existing user. Matomo names a deleted user as the caller

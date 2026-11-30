@@ -151,6 +151,34 @@ class SharingService
     }
 
     /**
+     * Delete the shares whose source dashboard no longer exists (removed while the plugin was inactive, or by any way
+     * that bypassed Matomo's "Remove dashboard"; that one is handled at once by forgetDashboard()). Matomo reuses the
+     * highest id for the owner's next dashboard, so such a share would otherwise serve that unrelated dashboard to its
+     * subscribers. Runs as a daily task and on activation; reads such as getMyShares() only skip these shares.
+     *
+     * @return int the number of shares deleted
+     */
+    public function deleteSharesOfRemovedDashboards()
+    {
+        // two reads instead of one per share; logins compared without case, so a doubt keeps the share. Shares first:
+        // a share made between the two reads then finds its dashboard in the second one.
+        $shares = $this->sharing->getAllShares();
+        $exists = array();
+        foreach ($this->sharing->getAllDashboardKeys() as $row) {
+            $exists[mb_strtolower((string) $row['login']) . '|' . (int) $row['iddashboard']] = true;
+        }
+        $deleted = 0;
+        foreach ($shares as $share) {
+            if (!isset($exists[mb_strtolower((string) $share['owner_login']) . '|' . (int) $share['iddashboard']])) {
+                $this->sharing->deleteShare((int) $share['idshare']);
+                $deleted++;
+            }
+        }
+
+        return $deleted;
+    }
+
+    /**
      * A user who never changed their dashboard has only Matomo's built-in default (id 1, not stored), so a new dashboard
      * would get id 1 and take the place of the user's main dashboard. Store that default first, the way Matomo does on the
      * user's first change (default layout, name "Dashboard"), so a subscription gets an id of its own.

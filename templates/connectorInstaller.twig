@@ -3,7 +3,8 @@
    Marketplace installer, then activate), activate (one button), console (files there, plugin administration off: the
    command), manual, php, wordpress (instructions, no button).
    installerError: Matomo's reason after a failed click (raw only where Matomo marks it as HTML). Matomo's own card and
-   button classes, so light and dark follow Matomo. #}
+   button classes, so light and dark follow Matomo. The status region (fwci__status) is filled by
+   javascripts/connectorinstaller.js after the click, for screen readers. #}
 {% extends 'admin.twig' %}
 
 {% set title %}{{ 'FeinwerkDashboardSharing_ConnectorInstallerTitle'|translate }}{% endset %}
@@ -14,6 +15,9 @@
         <h2 class="card-title">{{ title }}</h2>
         <p>{{ 'FeinwerkDashboardSharing_ConnectorInstallerIntro'|translate }}</p>
 
+        {% if installerClickAgain %}
+            <div class="alert alert-info fwci__again" role="status">{{ 'FeinwerkDashboardSharing_ConnectorInstallerClickAgain'|translate }}</div>
+        {% endif %}
         {% if installerError %}
             <div class="alert alert-danger fwci__error">
                 {% if installerError.html %}{{ installerError.message|raw }}{% else %}{{ installerError.message }}{% endif %}
@@ -27,10 +31,12 @@
                 <p>{{ 'FeinwerkDashboardSharing_ConnectorInstallerActivateText'|translate }}</p>
             {% endif %}
             <p>
-                <a class="btn fwci__run" href="{{ linkTo({'module': 'FeinwerkDashboardSharing', 'action': 'connectorInstallerRun', 'nonce': installerNonce}) }}">
+                <a class="btn fwci__run" href="{{ linkTo({'module': 'FeinwerkDashboardSharing', 'action': 'connectorInstallerRun', 'nonce': installerNonce, 'retry': installerClickAgain ? 1 : 0}) }}"
+                   data-fwci-busy="{{ (installerState == 'install' ? 'FeinwerkDashboardSharing_ConnectorInstallerInstalling' : 'FeinwerkDashboardSharing_ConnectorInstallerActivating')|translate }}">
                     {{ (installerState == 'install' ? 'FeinwerkDashboardSharing_ConnectorInstallerButton' : 'FeinwerkDashboardSharing_ConnectorInstallerButtonActivate')|translate }}
                 </a>
             </p>
+            <p class="fwci__status" role="status" data-fwci-status></p>
             <p class="fwci__note">{{ 'FeinwerkDashboardSharing_ConnectorInstallerPasswordNote'|translate }}</p>
         {% elseif installerState == 'console' %}
             <p>{{ 'FeinwerkDashboardSharing_ConnectorInstallerConsole'|translate }}</p>
@@ -44,16 +50,15 @@
             <p>{{ 'FeinwerkDashboardSharing_ConnectorInstallerPhp'|translate(installerPhpFloor) }}</p>
         {% elseif installerState == 'manual' %}
             <p>{{ 'FeinwerkDashboardSharing_ConnectorInstallerManual'|translate }}</p>
-            {# Matomo resets list styles: the numbers back, no colours #}
-            <ol class="fwci__steps" style="list-style: decimal; margin: 0 0 12px; padding-left: 1.5em;">
-                <li style="list-style: decimal; margin-bottom: 4px;">{{ 'FeinwerkDashboardSharing_ConnectorInstallerManualStep1'|translate }}
+            <ol class="fwci__steps">
+                <li>{{ 'FeinwerkDashboardSharing_ConnectorInstallerManualStep1'|translate }}
                     <a href="{{ installerLinks.marketplace }}" target="_blank" rel="noopener">plugins.matomo.org</a>,
                     <a href="{{ installerLinks.download }}" target="_blank" rel="noopener">plugins.feinwerk.io</a></li>
-                <li style="list-style: decimal; margin-bottom: 4px;">{{ 'FeinwerkDashboardSharing_ConnectorInstallerManualStep2'|translate }}</li>
+                <li>{{ 'FeinwerkDashboardSharing_ConnectorInstallerManualStep2'|translate('<code>FeinwerkMarketplaceConnector</code>')|raw }}</li>
                 {% if installerPluginsAdmin %}
-                <li style="list-style: decimal; margin-bottom: 4px;">{{ 'FeinwerkDashboardSharing_ConnectorInstallerManualStep3'|translate }}</li>
+                <li>{{ 'FeinwerkDashboardSharing_ConnectorInstallerManualStep3'|translate }}</li>
                 {% else %}
-                <li style="list-style: decimal; margin-bottom: 4px;">{{ 'FeinwerkDashboardSharing_ConnectorInstallerManualStep3Console'|translate }}
+                <li>{{ 'FeinwerkDashboardSharing_ConnectorInstallerManualStep3Console'|translate }}
                     <code>{{ installerConsoleCommand }}</code></li>
                 {% endif %}
             </ol>
