@@ -35,6 +35,7 @@
         "ShareToAllLabel": "tutti",
         "SubscribedDone": "Iscrizione effettuata.",
         "ImportIntro": "Si iscriva a una dashboard condivisa con Lei. Riceve una copia di sola lettura che mostra la versione attuale dell'originale ogni volta che la apre.",
+        "SharedBy": "Condivisa da %s",
         "ShareError": "Non è stato possibile completare l'azione. Riprovi.",
         "DefaultShareName": "Dashboard condivisa",
         "UnshareConfirm": "Interrompere la condivisione di «%1$s»? I suoi iscritti (%2$s) mantengono la loro copia, ma non verrà più aggiornata.",

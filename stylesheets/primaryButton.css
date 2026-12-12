@@ -1,0 +1,77 @@
+/* The main action of the share dialog: Matomo's btn plus the class fwsh-primary (Share, Update share, Subscribe).
+   Matomo's own btn has white text on the brand colour (about 2.5:1 on Matomo 6); this one stays in the brand
+   colour and reaches at least 4.5:1 on Matomo 5 and 6: darkened in light mode with white text, as it is in dark mode with
+   dark text, a step further on hover and focus. The focus ring sits outside the button, on the dialog's background. Only
+   buttons with the class change; disabled ones (Share while the dialog loads, any button while its request runs) keep
+   Matomo's disabled colours. The shades come from color-mix() inside @supports: a declaration with var() counts as valid
+   when the stylesheet is read and fails only when its value is computed, so a fixed colour declared before it is no
+   fallback. A browser without color-mix() keeps the fixed colours of the normal rules (Matomo 6 teal, also on Matomo 5,
+   with the same contrast). Plain CSS: Matomo adds .css files after its LESS compile. */
+.btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]) {
+    background: #006c72;
+    color: #fff !important;
+}
+
+.btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):hover,
+.btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):focus {
+    background: #00565b;
+}
+
+.btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):focus-visible {
+    outline: 2px solid var(--theme-color-focus-ring, #0969da);
+    outline-offset: 2px;
+}
+
+[data-theme-mode="dark"] .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]) {
+    background: var(--theme-color-brand, #00d7e3);
+    color: #111 !important;
+}
+
+[data-theme-mode="dark"] .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):hover,
+[data-theme-mode="dark"] .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):focus {
+    background: #33dfe9;
+}
+
+/* Matomo's focus ring colour has 2.9:1 on the dark page; this one 7.9:1 */
+[data-theme-mode="dark"] .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):focus-visible {
+    outline-color: #8fc0f5;
+}
+
+@media (prefers-color-scheme: dark) {
+    [data-theme-mode="auto"] .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]) {
+        background: var(--theme-color-brand, #00d7e3);
+        color: #111 !important;
+    }
+
+    [data-theme-mode="auto"] .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):hover,
+    [data-theme-mode="auto"] .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):focus {
+        background: #33dfe9;
+    }
+
+    [data-theme-mode="auto"] .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):focus-visible {
+        outline-color: #8fc0f5;
+    }
+}
+
+@supports (color: color-mix(in srgb, #000 50%, #fff)) {
+    .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]) {
+        background: color-mix(in srgb, var(--theme-color-brand, #43a047) 60%, #000);
+    }
+
+    .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):hover,
+    .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):focus {
+        background: color-mix(in srgb, var(--theme-color-brand, #43a047) 48%, #000);
+    }
+
+    [data-theme-mode="dark"] .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):hover,
+    [data-theme-mode="dark"] .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):focus {
+        background: color-mix(in srgb, var(--theme-color-brand, #00d7e3) 80%, #fff);
+    }
+
+    @media (prefers-color-scheme: dark) {
+        [data-theme-mode="auto"] .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):hover,
+        [data-theme-mode="auto"] .btn.fwsh-primary:not(:disabled):not(.disabled):not([disabled]):focus {
+            background: color-mix(in srgb, var(--theme-color-brand, #00d7e3) 80%, #fff);
+        }
+    }
+}

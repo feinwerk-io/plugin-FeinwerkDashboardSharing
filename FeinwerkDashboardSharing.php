@@ -71,6 +71,8 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
     public function getStylesheetFiles(&$stylesheets)
     {
         $stylesheets[] = 'plugins/FeinwerkDashboardSharing/stylesheets/dashboardSharing.less';
+        // the dialog's main action in a colour with enough contrast (plain CSS with color-mix())
+        $stylesheets[] = 'plugins/FeinwerkDashboardSharing/stylesheets/primaryButton.css';
         // kit: the connector installer page (steps, password note)
         $stylesheets[] = 'plugins/FeinwerkDashboardSharing/stylesheets/connectorinstaller.css';
     }
@@ -86,6 +88,7 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         $keys[] = 'FeinwerkDashboardSharing_ShareName';
         $keys[] = 'FeinwerkDashboardSharing_SubscribedDone';
         $keys[] = 'FeinwerkDashboardSharing_ImportIntro';
+        $keys[] = 'FeinwerkDashboardSharing_SharedBy';
         $keys[] = 'FeinwerkDashboardSharing_UnshareConfirmNoSubscribers';
         $keys[] = 'FeinwerkDashboardSharing_ShareStatusWith';
         $keys[] = 'FeinwerkDashboardSharing_ShareStatusAll';
@@ -157,7 +160,7 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
     public function uninstall()
     {
         (new Dao\Sharing())->uninstall();
-        // the throttles of the feedback question that 5.0.0 and 6.0.0-beta.1 had (removed again: Peter, 2026-11-11)
+        // the throttles of the feedback question that 5.0.0 and 6.0.0-beta.1 had (removed again)
         Option::deleteLike(str_replace('_', '\\_', self::FEEDBACK_OPTION_PREFIX) . '%');
     }
 

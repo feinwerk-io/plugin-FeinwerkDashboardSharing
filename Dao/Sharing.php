@@ -268,7 +268,7 @@ class Sharing
     }
 
     /**
-     * Change a share in place (Peter, 2026-11-24: one share per dashboard; sharing again updates it): name, share to
+     * Change a share in place (one share per dashboard; sharing again updates it): name, share to
      * everyone, targets. Subscribers who no longer receive the share lose their subscription, as with deleteShare(): the
      * link row goes, their copy stays as an ordinary dashboard. One transaction.
      *

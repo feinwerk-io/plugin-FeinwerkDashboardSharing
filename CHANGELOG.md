@@ -1,5 +1,32 @@
 # Changelog
 
+## 6.1.1
+
+- Cancel, Close, Stop sharing and the other secondary actions in the dialogs are outlined buttons and no longer look like
+  plain text.
+- After a lost connection the dialogs and the notice on a copy show an error message and their buttons work again.
+- The import list shows who shares each dashboard on a line of its own, so long names stay readable on a phone.
+- The questions before something ends (Stop sharing, Unsubscribe, an update that drops subscribers) are shown as a
+  warning, one at a time, and screen readers read them out. Escape takes each of them back.
+- The messages of the share dialog stay in view when the dialog is scrolled, for example on a phone, and its buttons no
+  longer cover the list of your other shares.
+- Stopping several shares quickly one after the other no longer makes the buttons of the dialog disappear.
+- Long logins stay inside the share dialog.
+- Buttons inside notices keep the dialog background and stay easy to read.
+- On a phone the buttons of the dialogs and questions use the full width.
+- After a failed action the keyboard focus returns to the button that started it.
+- The dialog title sits evenly in its header next to the close button.
+- Escape no longer takes the question back while Stop sharing is already running.
+- The main buttons of the dialogs (Share, Update share, Subscribe) and of the Feinwerk Connector installation page use
+  Matomo's brand colour with stronger contrast, so their labels are easy to read in light and dark mode.
+- In French, punctuation and quotation marks stay with their words on narrow screens.
+- A synced copy shows every widget once, also when the server answers slowly. Before, widgets could appear twice.
+- If activating the Feinwerk Connector fails after its download, its page offers Activate instead of Install.
+- Changing the date while a copy is being brought up to date no longer leaves it on the old state until the page is
+  reloaded.
+- If the connection is lost right after sharing, the dialog still confirms that the dashboard is shared.
+- With Feinwerk Dashboard Segment installed, the buttons in the top bar keep their labels wherever there is room.
+
 ## 6.1.0
 
 - A dashboard has one share: sharing it again updates that share instead of adding a second one. The share dialog

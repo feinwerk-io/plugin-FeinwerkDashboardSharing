@@ -31,7 +31,7 @@
                 <p>{{ 'FeinwerkDashboardSharing_ConnectorInstallerActivateText'|translate }}</p>
             {% endif %}
             <p>
-                <a class="btn fwci__run" href="{{ linkTo({'module': 'FeinwerkDashboardSharing', 'action': 'connectorInstallerRun', 'nonce': installerNonce, 'retry': installerClickAgain ? 1 : 0}) }}"
+                <a class="btn fwci-primary fwci__run" href="{{ linkTo({'module': 'FeinwerkDashboardSharing', 'action': 'connectorInstallerRun', 'nonce': installerNonce, 'retry': installerClickAgain ? 1 : 0}) }}"
                    data-fwci-busy="{{ (installerState == 'install' ? 'FeinwerkDashboardSharing_ConnectorInstallerInstalling' : 'FeinwerkDashboardSharing_ConnectorInstallerActivating')|translate }}">
                     {{ (installerState == 'install' ? 'FeinwerkDashboardSharing_ConnectorInstallerButton' : 'FeinwerkDashboardSharing_ConnectorInstallerButtonActivate')|translate }}
                 </a>
@@ -44,7 +44,7 @@
         {% elseif installerState == 'wordpress' %}
             <p>{{ 'FeinwerkDashboardSharing_ConnectorInstallerWordPress'|translate }}</p>
             {% if installerWordPressUrl %}
-                <p><a class="btn" href="{{ installerWordPressUrl }}">{{ 'FeinwerkDashboardSharing_ConnectorInstallerWordPressLink'|translate }}</a></p>
+                <p><a class="btn fwci-primary" href="{{ installerWordPressUrl }}">{{ 'FeinwerkDashboardSharing_ConnectorInstallerWordPressLink'|translate }}</a></p>
             {% endif %}
         {% elseif installerState == 'php' %}
             <p>{{ 'FeinwerkDashboardSharing_ConnectorInstallerPhp'|translate(installerPhpFloor) }}</p>
@@ -63,7 +63,7 @@
                 {% endif %}
             </ol>
         {% else %}
-            <p><a class="btn" href="{{ installerConnectorUrl }}">{{ 'FeinwerkDashboardSharing_ConnectorInstallerOpen'|translate }}</a></p>
+            <p><a class="btn fwci-primary" href="{{ installerConnectorUrl }}">{{ 'FeinwerkDashboardSharing_ConnectorInstallerOpen'|translate }}</a></p>
         {% endif %}
     </div>
 </div>

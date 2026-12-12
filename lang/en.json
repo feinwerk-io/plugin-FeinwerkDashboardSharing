@@ -35,6 +35,7 @@
         "ShareToAllLabel": "everyone",
         "SubscribedDone": "Subscribed.",
         "ImportIntro": "Subscribe to a dashboard that is shared with you. You get a read-only copy that shows the current version of the original every time you open it.",
+        "SharedBy": "Shared by %s",
         "ShareError": "The action could not be completed. Please try again.",
         "DefaultShareName": "Shared dashboard",
         "UnshareConfirm": "Stop sharing “%1$s”? Its subscribers (%2$s) keep their copy, but it will no longer update.",
