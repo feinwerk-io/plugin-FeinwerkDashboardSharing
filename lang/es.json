@@ -35,6 +35,7 @@
         "ShareToAllLabel": "todos",
         "SubscribedDone": "Suscripción realizada.",
         "ImportIntro": "Suscríbase a un tablero compartido con usted. Recibe una copia de solo lectura que muestra la versión actual del original cada vez que la abre.",
+        "SharedBy": "Compartido por %s",
         "ShareError": "No se ha podido completar la acción. Vuelva a intentarlo.",
         "DefaultShareName": "Tablero compartido",
         "UnshareConfirm": "¿Dejar de compartir «%1$s»? Sus suscriptores (%2$s) conservan su copia, pero ya no se actualizará.",

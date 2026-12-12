@@ -218,6 +218,9 @@ class Controller extends \Piwik\Plugin\Controller
             Url::redirectToUrl(ConnectorInstaller::CONNECTOR_URL);
         }
 
+        // the snapshot is from before the click: read the situation the attempt left (downloaded but not activated)
+        ConnectorInstaller::forgetEnvironment();
+
         return $this->renderConnectorInstaller(ConnectorInstaller::environment(), $result);
     }
 

@@ -35,6 +35,7 @@
         "ShareToAllLabel": "alle",
         "SubscribedDone": "Abonniert.",
         "ImportIntro": "Abonnieren Sie ein Dashboard, das mit Ihnen geteilt wird. Sie erhalten eine schreibgeschützte Kopie, die bei jedem Öffnen den aktuellen Stand des Originals zeigt.",
+        "SharedBy": "Geteilt von %s",
         "ShareError": "Die Aktion konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.",
         "DefaultShareName": "Geteiltes Dashboard",
         "UnshareConfirm": "Freigabe von „%1$s“ beenden? Die Abonnenten (%2$s) behalten ihre Kopie, sie wird aber nicht mehr aktualisiert.",

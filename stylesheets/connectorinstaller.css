@@ -11,7 +11,7 @@
     margin-bottom: 4px;
 }
 
-/* Matomo's muted help text; #content outranks core's #content .card-content p (UI review 2026-11-24) */
+/* Matomo's muted help text; #content outranks core's #content .card-content p */
 .fwci .fwci__note,
 #content .fwci p.fwci__note {
     color: var(--theme-color-text-lighter, #666);
@@ -20,15 +20,14 @@
 }
 
 /* the button and its progress label may wrap on a phone ("Der Connector wird installiert..." is wider than 360 px):
-   Matomo's .btn has a fixed height of one line (UI review 2026-11-24) */
+   Matomo's .btn has a fixed height of one line */
 .fwci .fwci__run {
     height: auto;
     min-height: 36px;
     max-width: 100%;
     padding-top: 8px;
     padding-bottom: 8px;
-    /* 8 + 20 + 8 = Matomo's 36 px: the label sits where a native button has it (1.4 of Matomo's 12 px left it 2 px high,
-       Campaign Score's UI review 2026-11-25) */
+    /* 8 + 20 + 8 = Matomo's 36 px: the label sits where a native button has it */
     line-height: 20px;
     white-space: normal;
 }
@@ -51,4 +50,84 @@
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
     border: 0;
+}
+
+/* Feinwerk kit: the primary button, Matomo's btn plus the class fwci-primary (the filled buttons of the installer page).
+   Matomo's own btn has white text on the brand colour (about 2.5:1 on Matomo 6); this one stays in the brand
+   colour and reaches at least 4.5:1 on Matomo 5 and 6: darkened in light mode with white text, as it is in dark mode with
+   dark text, a step further on hover and focus. The focus ring sits outside the button, on the page's background. Only
+   buttons with the class change; disabled ones keep Matomo's disabled colours. The shades come from color-mix() inside
+   @supports: a declaration with var() counts as valid when the stylesheet is read and fails only when its value is
+   computed, so a fixed colour declared before it is no fallback (the button turns transparent in a browser without
+   color-mix(), such as Safari before 16.2). Such a browser keeps the fixed colours of the normal rules. Custom
+   properties with fallbacks and no .inDarkMode or LESS variables: Matomo inserts .css files unchanged, and the block
+   pasted into a .less file also compiles on Matomo below 5.12. The fixed colours are Matomo 6 teal; on Matomo 5 an old
+   browser shows teal too, with the same contrast. */
+.btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]) {
+    background: #006c72;
+    color: #fff !important;
+}
+
+.btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):hover,
+.btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):focus {
+    background: #00565b;
+}
+
+.btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):focus-visible {
+    outline: 2px solid var(--theme-color-focus-ring, #0969da);
+    outline-offset: 2px;
+}
+
+[data-theme-mode="dark"] .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]) {
+    background: var(--theme-color-brand, #00d7e3);
+    color: #111 !important;
+}
+
+[data-theme-mode="dark"] .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):hover,
+[data-theme-mode="dark"] .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):focus {
+    background: #33dfe9;
+}
+
+/* Matomo's focus ring colour has 2.9:1 on the dark page; this one 7.9:1 */
+[data-theme-mode="dark"] .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):focus-visible {
+    outline-color: #8fc0f5;
+}
+
+@media (prefers-color-scheme: dark) {
+    [data-theme-mode="auto"] .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]) {
+        background: var(--theme-color-brand, #00d7e3);
+        color: #111 !important;
+    }
+
+    [data-theme-mode="auto"] .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):hover,
+    [data-theme-mode="auto"] .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):focus {
+        background: #33dfe9;
+    }
+
+    [data-theme-mode="auto"] .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):focus-visible {
+        outline-color: #8fc0f5;
+    }
+}
+
+@supports (color: color-mix(in srgb, #000 50%, #fff)) {
+    .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]) {
+        background: color-mix(in srgb, var(--theme-color-brand, #43a047) 60%, #000);
+    }
+
+    .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):hover,
+    .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):focus {
+        background: color-mix(in srgb, var(--theme-color-brand, #43a047) 48%, #000);
+    }
+
+    [data-theme-mode="dark"] .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):hover,
+    [data-theme-mode="dark"] .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):focus {
+        background: color-mix(in srgb, var(--theme-color-brand, #00d7e3) 80%, #fff);
+    }
+
+    @media (prefers-color-scheme: dark) {
+        [data-theme-mode="auto"] .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):hover,
+        [data-theme-mode="auto"] .btn.fwci-primary:not(:disabled):not(.disabled):not([disabled]):focus {
+            background: color-mix(in srgb, var(--theme-color-brand, #00d7e3) 80%, #fff);
+        }
+    }
 }

@@ -1,20 +1,21 @@
 /*
- * Feinwerk top bar fit, version 2. The same file in Feinwerk Dashboard Segment and Feinwerk Dashboard Sharing (copy it
- * byte-identical, like the Feinwerk kit files).
+ * Feinwerk top bar fit, version 3. The same file in Feinwerk Dashboard Segment and Feinwerk Dashboard Sharing (copy it
+ * byte-identical).
  *
- * Peter, 2026-11-24 (P4 B): the labels of these plugins' buttons in Matomo's top bar (website, date, segment) give way
- * when the bar would otherwise need another row; the buttons then show their icon (and Dashboard Segment its name), the
- * label stays for screen readers and in the tooltip (each plugin's CSS and markup).
+ * The labels of these plugins' buttons in Matomo's top bar (website, date, segment) give way when the bar would otherwise
+ * need another row: the buttons then show a shorter label or only their icon, the full label stays for screen readers and
+ * in the tooltip (each plugin's CSS and markup).
  *
  * Each plugin registers its buttons: window.fwTopBar.register({ el: Element, order: Number, set: function (on) {} }).
- * The fit makes compact the fewest of them, in their order, that bring the bar to the fewest rows it can have, and none
- * when that saves no row or below 600 px, where Matomo stacks the controls in a column. It runs again on resize, on
- * changes inside the bar and when a plugin calls window.fwTopBar.schedule(). A newer copy replaces the functions of an
- * older one and keeps its registrations; an equal or older copy leaves the page to the one that runs.
+ * The fit shortens the fewest of them, in their order, that bring the bar to the fewest rows it can have, and none when
+ * that saves no row or below 600 px, where Matomo stacks the controls in a column. A step that a later one has made
+ * unnecessary is taken back, the latest first. It runs again on resize, on changes inside the bar and when a plugin calls
+ * window.fwTopBar.schedule(). A newer copy replaces the functions of an older one and keeps its registrations; an equal or
+ * older copy leaves the page to the one that runs.
  */
 (function () {
     'use strict';
-    var VERSION = 2;
+    var VERSION = 3;
     var current = window.fwTopBar;
     if (current && current.v >= VERSION) { return; }
 
@@ -23,6 +24,7 @@
     var observed = null;
     var observer = null;
     var resizing = false;
+    var fitting = false;
 
     function bar() {
         return document.querySelector('.top_controls');
@@ -54,22 +56,30 @@
     api.v = VERSION;
 
     api.fit = function () {
+        var top = bar();
+        var items = api.items.filter(attached).sort(function (a, b) { return a.order - b.order; });
+        if (!top || !items.length) { return; }
+        fitting = true;
         try {
-            var top = bar();
-            var items = api.items.filter(attached).sort(function (a, b) { return a.order - b.order; });
-            if (!top || !items.length) { return; }
-            var apply = function (k) { items.forEach(function (item, i) { item.set(i < k); }); };
-            var choice = 0;
+            var apply = function (on) { items.forEach(function (item, i) { item.set(on[i]); }); };
+            var first = function (k) { return items.map(function (item, i) { return i < k; }); };
+            var choice = first(0);
             if (window.innerWidth >= 600) {
-                apply(0);
+                apply(choice);
                 var none = rows(top);
-                apply(items.length);
+                apply(first(items.length));
                 var all = rows(top);
                 if (all < none) {
-                    choice = items.length;
-                    for (var k = 1; k < items.length; k++) {
-                        apply(k);
-                        if (rows(top) <= all) { choice = k; break; }
+                    for (var k = 1; k <= items.length; k++) {
+                        choice = first(k);
+                        apply(choice);
+                        if (k === items.length || rows(top) <= all) { break; }
+                    }
+                    // the last step of the choice is needed, an earlier one may not be any more
+                    for (var i = k - 2; i >= 0; i--) {
+                        choice[i] = false;
+                        apply(choice);
+                        if (rows(top) > all) { choice[i] = true; }
                     }
                 }
             }
@@ -77,13 +87,16 @@
         } catch (e) {
             // the buttons keep what they show
         }
-        // version 2: the class changes this fit made are no reason for another fit
+        // the class changes this fit made are no reason for another fit
         if (observer && typeof observer.takeRecords === 'function') {
             try { observer.takeRecords(); } catch (e2) { /* nothing to drop */ }
         }
+        // an observer an older copy left behind reports them all the same, right after this, and must not start it again
+        Promise.resolve().then(function () { fitting = false; });
     };
 
     api.schedule = function () {
+        if (fitting) { return; }
         window.clearTimeout(timer);
         timer = window.setTimeout(function () { (window.fwTopBar || api).fit(); }, 60);
     };
@@ -103,7 +116,7 @@
         var top = bar();
         if (top && observed !== top && typeof window.MutationObserver === 'function') {
             observed = top;
-            // version 2: also a control shown or hidden by its style or class (Matomo shows Manage Dashboard so, after
+            // also a control shown or hidden by its style or class (Matomo shows Manage Dashboard so, after
             // the dashboard has loaded); not the title, which the buttons change themselves
             observer = new window.MutationObserver(function () { (window.fwTopBar || api).schedule(); });
             observer.observe(top, {

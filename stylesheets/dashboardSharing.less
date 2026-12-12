@@ -73,7 +73,7 @@
     }
 }
 
-// A synced copy is read-only (W1, Peter 2026-11-24): no close or minimise on its widgets, no move cursor (the script
+// A synced copy is read-only: no close or minimise on its widgets, no move cursor (the script
 // switches dragging off), and Manage Dashboard keeps only what does not change the copy (create, remove, export, copy to
 // user, set as default). Markup of Matomo 6 and 5.14 (WidgetControls, a or button[data-action], li.addWidget) and of
 // 5.0 to 5.13 (.widgetTop .buttons, li[data-action], div.addWidget with its category list).
@@ -114,9 +114,10 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 
 // Where Matomo's top bar is missing, the buttons sit in a row above the widgets.
 .fwsh-shareControls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
     margin: 6px 0 10px;
-
-    .fwsh-btn { margin-right: 6px; }
 }
 
 // "shared/subscribed" marker on a dashboard tab in the menu
@@ -127,7 +128,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     vertical-align: middle;
 }
 
-// The notice on a synced copy is Matomo's own .alert.alert-info (its colours in light and dark mode, W6); only the
+// The notice on a synced copy is Matomo's own .alert.alert-info (its colours in light and dark mode); only the
 // spacing is ours.
 .fwsh-linked {
     margin: 6px 8px 10px;
@@ -145,8 +146,6 @@ body.fwsh-readonlyDashboard .dashboard-manager {
         display: inline-flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 6px;
-        margin-left: 4px;
     }
 
     .fwsh-linkedMessage:not(:empty) { margin-left: 6px; font-weight: bold; }
@@ -157,11 +156,12 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 10px; // room for the focus ring
     padding: 5px 0;
     font-size: 13px;
 
     .fwsh-confirmText { flex: 1 1 100%; }
+    .fwsh-confirmText.alert { margin: 0; font-size: 13px; }
 
     // the confirm that stands in for the footer: its buttons where the footer's were
     &.fwsh-confirmFooter {
@@ -171,17 +171,45 @@ body.fwsh-readonlyDashboard .dashboard-manager {
         background: ~"var(--theme-color-background-contrast, #fff)";
         z-index: 1;
         justify-content: flex-end;
-        gap: 8px;
         margin: 14px 0 4px;
         padding-top: 10px;
         border-top: 1px solid ~"var(--theme-color-border-alternative, #eee)";
     }
 }
 
-.fwsh-btnDanger {
-    color: #c0392b;
-    border-color: currentColor;
-    .fwshInDarkMode({ color: #e2726a; });
+// Every action but the main one is Matomo's outlined button, so every action looks like one. Matomo fills a focused one
+// like the main action; the confirms focus Cancel on purpose, so a focused one stays outlined and shows a ring.
+.btn.fwsh-btn.btn-outline {
+    line-height: 34px; // Matomo's 36 px less the border, so the label stays centred
+
+    &:not([disabled]):focus:not(:hover) {
+        background: none;
+        color: ~"var(--theme-color-brand, #43a047)" !important;
+    }
+    &:not([disabled]):focus { outline: 2px solid ~"var(--theme-color-link, #1d72b8)"; outline-offset: 2px; }
+
+    // On Matomo's tinted notices the button keeps the dialog's ground, so its border and label keep their contrast.
+    .alert &:not([disabled]):not(:hover) { background: ~"var(--theme-color-background-contrast, #fff)"; }
+
+    // While its request runs: Matomo's disabled look. Matomo's own hover rule keeps a white label on the disabled fill.
+    &[disabled],
+    &[disabled]:hover {
+        background: ~"var(--theme-color-background-disabled, #d9d9d9)" !important;
+        color: ~"var(--theme-color-text-on-disabled, #666)" !important;
+        border-color: transparent;
+    }
+
+    // Matomo sets the outlined button's text colour with !important
+    &.fwsh-btnDanger:not([disabled]) {
+        border-color: #c0392b;
+        &, &:focus:not(:hover) { color: #c0392b !important; }
+        &:hover { background: #c0392b; color: #fff !important; }
+        .fwshInDarkMode({
+            border-color: #e2726a;
+            &, &:focus:not(:hover) { color: #e2726a !important; }
+            &:hover { background: #e2726a; color: #202329 !important; }
+        });
+    }
 }
 
 // Missing input and failed requests: Matomo's own alert (light and dark), inside the dialog above its fields.
@@ -189,6 +217,15 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 .fwsh-notice {
     margin: 0 0 10px;
     font-size: 13px;
+}
+
+// The messages stay in view while the dialog is scrolled; the dialog's ground below them, as Matomo's alerts are
+// translucent in dark mode.
+.fwsh-messages {
+    position: sticky;
+    top: -12px; // covers the body's padding, like the footer
+    z-index: 2;
+    background: ~"var(--theme-color-background-contrast, #fff)";
 }
 
 .fwsh-overlay {
@@ -220,6 +257,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 
 .fwsh-modalTitle {
     margin: 0;
+    padding: 0; // Matomo pads every h2 16 px above and below (Morpheus main.less, 5.0 to 6.0)
     font-size: 16px;
     font-weight: bold;
     line-height: 1.4;
@@ -229,7 +267,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 .fwsh-modalClose {
     position: absolute;
     right: 6px;
-    top: 4px;
+    top: 5px; // centred on the title's first line
     width: 32px;
     height: 32px;
     padding: 0;
@@ -251,6 +289,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     padding: 12px 14px;
     max-height: 70vh;
     overflow-y: auto;
+    scroll-padding: 70px 0 80px; // what gets the focus or is scrolled to stays clear of the messages and the footer
 }
 
 .fwsh-label { display: block; font-size: 12px; color: ~"var(--theme-color-text-light, #555)"; margin: 6px 0 3px; }
@@ -265,7 +304,8 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     margin: 0 0 14px;
 
     .fwsh-statusLine { margin: 0; font-size: 13px; }
-    .fwsh-login { white-space: nowrap; } // a login keeps its hyphen on one line
+    // a login keeps its hyphen on one line; one longer than the box breaks inside
+    .fwsh-login { display: inline-block; max-width: 100%; overflow-wrap: anywhere; vertical-align: bottom; }
     .fwsh-statusLine .fwsh-confirm { padding: 0; }
     .fwsh-linkButton { white-space: nowrap; }
 }
@@ -322,14 +362,14 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 
 .fwsh-hint { color: ~"var(--theme-color-text-lighter, #888)"; font-size: 12px; margin: 4px 0; }
 
-// The buttons are Matomo's own (.btn for the main action, .btn-flat for the others, W3); .fwsh-btn and
-// .fwsh-btnPrimary stay as hooks for scripts.
+// The buttons are Matomo's own (.btn for the main action, .btn.btn-outline for the others); the main action's colour
+// comes from .fwsh-primary in primaryButton.css; .fwsh-btn and .fwsh-btnPrimary stay as hooks for scripts.
 
 .fwsh-footer {
     display: flex;
     flex-wrap: wrap; // long labels (German, French) on a phone: the buttons stack instead of spilling
     justify-content: flex-end;
-    gap: 8px;
+    gap: 10px;
     margin: 14px 0 4px;
     padding-top: 10px;
     border-top: 1px solid ~"var(--theme-color-border-alternative, #eee)";
@@ -343,7 +383,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 }
 
 
-// Checkboxes and radios use Matomo's markup (input + span), so Materialize draws them as everywhere in Matomo (W3).
+// Checkboxes and radios use Matomo's markup (input + span), so Materialize draws them as everywhere in Matomo.
 
 .fwsh-shareRow {
     display: flex;
@@ -361,4 +401,34 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     .fwsh-shareMeta,
     > button { flex: 0 0 auto; white-space: nowrap; }
     .fwsh-shareMeta { color: ~"var(--theme-color-text-lighter, #888)"; }
+
+    // the focus ring clear of the next row's line
+    + .fwsh-confirm { padding-bottom: 8px; }
+}
+
+// Import list: the name on up to three lines and, below it, who shares it. Matomo pads a button 2rem on each side, a row
+// needs less.
+.fwsh-availRow {
+    .fwsh-shareName { display: flex; flex-direction: column; white-space: normal; }
+    .fwsh-availName {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        overflow: hidden;
+        overflow-wrap: anywhere;
+    }
+    .fwsh-availOwner { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .fwsh-availOwner { font-size: 12px; color: ~"var(--theme-color-text-light, #555)"; }
+    > .btn.fwsh-btn { padding: 0 16px; }
+}
+
+// On a phone the buttons of a question and of the footer take the row: the main action a row of its own, the outlined
+// ones side by side where their labels fit, else a row each.
+@media (max-width: 600px) {
+    .fwsh-modalBody { scroll-padding-bottom: 130px; } // the footer's buttons take two rows
+    .fwsh-linked .fwsh-confirm { display: flex; }
+    .fwsh-confirm > .btn,
+    .fwsh-footer > .btn { flex: 1 1 auto; }
+    .fwsh-confirm > .btn:not(.btn-outline),
+    .fwsh-footer > .btn:not(.btn-outline) { flex-basis: 100%; }
 }
