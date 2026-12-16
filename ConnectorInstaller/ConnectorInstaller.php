@@ -195,8 +195,8 @@ final class ConnectorInstaller
             if ($env['active'] || !$env['enabled']) {
                 return $env;
             }
-            // the files decide (a link or a git checkout counts too); one directory scan per request
-            $env['present'] = $manager->isPluginInFilesystem(self::CONNECTOR);
+            // the files decide (a link or a git checkout counts too): the connector's own plugin.json, no directory scan
+            $env['present'] = is_file(PluginManager::getPluginDirectory(self::CONNECTOR) . '/plugin.json');
             $env['compatible'] = $env['present'] && self::requirementsMet();
             $env['wordpress'] = defined('ABSPATH') && function_exists('matomo_add_plugin');
             $env['phpOk'] = version_compare(PHP_VERSION, self::PHP_FLOOR, '>=');
@@ -261,7 +261,11 @@ final class ConnectorInstaller
         }
     }
 
-    /** Whether the connector's plugin.json requirements (Matomo, PHP) are met here; on any doubt yes. */
+    /**
+     * Whether the connector's plugin.json requirements (Matomo, PHP) are met here; on any doubt (an unreadable
+     * plugin.json) no: the page then offers the install, which replaces the files, never an activation that would
+     * fail on the same file.
+     */
     private static function requirementsMet(): bool
     {
         try {
@@ -270,7 +274,7 @@ final class ConnectorInstaller
 
             return (new Dependency())->getMissingDependencies($require) === [];
         } catch (\Throwable $e) {
-            return true;
+            return false;
         }
     }
 

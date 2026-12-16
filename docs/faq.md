@@ -1,6 +1,6 @@
 __Who can share a dashboard?__
 
-Every signed-in Matomo user can share their own dashboards. Click *Share dashboard* in the bar at the top, next to the date and segment selection, then choose *All users who can see one of your websites* or enter the logins of specific users. Users with admin access also get a list of users to tick.
+Every signed-in Matomo user can share their own dashboards. Click *Share dashboard* in the bar at the top, next to the date and segment selection. *Specific users* is preselected: users with admin access tick them in a list with a search field, everyone else enters their logins. *All users who can see one of your websites* offers it to everyone who could see it.
 
 __Who sees a shared dashboard?__
 
@@ -16,7 +16,7 @@ No. Only the widgets and their layout are shared. Every recipient sees the numbe
 
 __Can I change who receives a shared dashboard?__
 
-Yes. Open the dashboard and click *Share dashboard*: the dialog shows whether and with whom it is shared. Change the recipients and click *Update share*. A dashboard has one share. If colleagues would stop receiving updates, the dialog asks first, and their copy stays as an ordinary dashboard.
+Yes. Open the dashboard and click *Share dashboard*: the dialog shows whether and with whom it is shared. Change the recipients and click *Update share*, which becomes active once you have changed something. A dashboard has one share. If colleagues would stop receiving updates, the dialog asks first, and their copy stays as an ordinary dashboard.
 
 __What happens when I stop sharing or remove the original?__
 

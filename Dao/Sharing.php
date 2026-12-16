@@ -13,6 +13,7 @@ use Piwik\Common;
 use Piwik\Db;
 use Piwik\DbHelper;
 use Piwik\Plugins\FeinwerkDashboardSharing\Exception\LinkedForAnotherUserException;
+use Piwik\Plugins\FeinwerkDashboardSharing\Exception\NotFoundException;
 use Piwik\Plugins\FeinwerkDashboardSharing\LoginMatch;
 use Piwik\Plugins\UsersManager\Model as UsersModel;
 
@@ -53,7 +54,7 @@ class Sharing
         $this->canonicalLogin = $canonicalLogin ?: static function (string $login): string {
             $user = (new UsersModel())->getUser($login);
 
-            return is_array($user) && isset($user['login']) ? (string) $user['login'] : '';
+            return isset($user['login']) ? (string) $user['login'] : ''; // no user: Matomo 5.0 answers false or []
         };
     }
 
@@ -260,7 +261,7 @@ class Sharing
                 $db->insert($this->targetPrefixed, array('idshare' => $idShare, 'target_login' => $login));
             }
             $db->commit();
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $db->rollBack();
             throw $e;
         }
@@ -278,12 +279,18 @@ class Sharing
     public function updateShare($idShare, $name, $shareToAll, array $targetLogins)
     {
         $idShare = (int) $idShare;
-        $targets = $shareToAll ? array() : array_values(array_unique(array_filter(array_map('strval', $targetLogins), 'strlen')));
+        $targets = $shareToAll ? array() : array_values(array_unique(array_filter(array_map('strval', $targetLogins), static function (string $login): bool {
+            return $login !== '';
+        })));
         // the user lookups before the transaction, each target once
         $resolve = $this->resolverFor($targets);
         $db = Db::get();
         $db->beginTransaction();
         try {
+            if (!$this->lockShare($idShare)) {
+                // deleted meanwhile: no targets for a share that is gone
+                throw new NotFoundException(sprintf('Share not found: idShare %d no longer exists.', $idShare));
+            }
             Db::query(
                 sprintf('UPDATE `%s` SET `name` = ?, `share_to_all` = ? WHERE `idshare` = ?', $this->sharePrefixed),
                 array($name, $shareToAll ? 1 : 0, $idShare)
@@ -300,7 +307,7 @@ class Sharing
                 );
             }
             $db->commit();
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $db->rollBack();
             throw $e;
         }
@@ -354,14 +361,92 @@ class Sharing
     }
 
     /**
-     * Login and id of every dashboard Matomo stores (its user_dashboard table, read only), for the clean-up of shares
-     * whose source dashboard is gone. Only those two columns: no layouts.
+     * One of $login's dashboards as Matomo stores it (its user_dashboard table, read only): name and layout, or false
+     * when there is no such row.
      *
-     * @return array<array{login:string, iddashboard:int}>
+     * @return array{name:string, layout:string}|false
      */
-    public function getAllDashboardKeys()
+    public function getCopy($login, $idDashboard)
     {
-        return Db::fetchAll(sprintf('SELECT `login`, `iddashboard` FROM `%s`', Common::prefixTable('user_dashboard')));
+        $row = Db::fetchRow(
+            sprintf('SELECT `name`, `layout` FROM `%s` WHERE `login` = ? AND `iddashboard` = ?', Common::prefixTable('user_dashboard')),
+            array((string) $login, (int) $idDashboard)
+        );
+
+        return is_array($row) && $row ? $row : false;
+    }
+
+    /**
+     * The names of the dashboards of these logins (no layouts), in reads of at most 500 logins.
+     *
+     * @return array<string, array<int, string>> login => (id => name), as Matomo stores them
+     */
+    public function dashboardNamesOfLogins(array $logins)
+    {
+        $names = array();
+        foreach (array_chunk(array_values(array_unique(array_map('strval', $logins))), 500) as $chunk) {
+            $rows = Db::fetchAll(
+                sprintf('SELECT `login`, `iddashboard`, `name` FROM `%s` WHERE `login` IN (%s)', Common::prefixTable('user_dashboard'), implode(',', array_fill(0, count($chunk), '?'))),
+                $chunk
+            );
+            foreach ($rows as $row) {
+                $names[(string) $row['login']][(int) $row['iddashboard']] = (string) $row['name'];
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * New names for dashboards in Matomo's user_dashboard table, in one transaction (all or none).
+     *
+     * @param array<array{0:string, 1:int, 2:string}> $renames login, dashboard id, new name
+     */
+    public function renameDashboards(array $renames)
+    {
+        $db = Db::get();
+        $db->beginTransaction();
+        try {
+            foreach ($renames as $rename) {
+                Db::query(
+                    sprintf('UPDATE `%s` SET `name` = ? WHERE `login` = ? AND `iddashboard` = ?', Common::prefixTable('user_dashboard')),
+                    array((string) $rename[2], (string) $rename[0], (int) $rename[1])
+                );
+            }
+            $db->commit();
+        } catch (\Throwable $e) {
+            $db->rollBack();
+            throw $e;
+        }
+    }
+
+    /** @return array<int, array{subscriber_login:string, iddashboard:int}> the subscriptions of one share */
+    public function getSubscriberLinks($idShare)
+    {
+        return Db::fetchAll(
+            sprintf('SELECT `subscriber_login`, `iddashboard` FROM `%s` WHERE `idshare` = ?', $this->linkPrefixed),
+            array((int) $idShare)
+        );
+    }
+
+    /** @return array<int, array{subscriber_login:string, iddashboard:int}> every subscription */
+    public function getAllLinks()
+    {
+        return Db::fetchAll(sprintf('SELECT `subscriber_login`, `iddashboard` FROM `%s`', $this->linkPrefixed));
+    }
+
+    /**
+     * Locks the share's row until the open transaction ends (two subscribes, an update and a subscribe wait for each
+     * other). Call inside a transaction.
+     *
+     * @return bool false when the share does not exist (any more)
+     */
+    public function lockShare($idShare)
+    {
+        return (bool) Db::fetchOne(
+            sprintf('SELECT `idshare` FROM `%s` WHERE `idshare` = ? FOR UPDATE', $this->sharePrefixed),
+            array((int) $idShare)
+        );
     }
 
     /** Every share of every owner, oldest first (for the clean-up of shares whose source dashboard is gone). */
@@ -542,7 +627,7 @@ class Sharing
             Db::query(sprintf('DELETE FROM `%s` WHERE `idshare` = ?', $this->targetPrefixed), array((int) $idShare));
             $this->deleteLinksForShare($idShare);
             $db->commit();
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $db->rollBack();
             throw $e;
         }
@@ -552,7 +637,8 @@ class Sharing
      * Remove shares, target rows and subscriptions of logins that no longer exist, then shares with a list of logins
      * whose last login is gone. UsersManager.deleteUser cleans up while the plugin is active; a user deleted while it
      * was inactive would otherwise leave rows behind, and a new user with the same login would see the shares meant
-     * for the old one. Each login is looked up on its own (no JOIN): core's user table may have another collation.
+     * for the old one. The user logins are read once and compared in PHP (no JOIN): core's user table may have another
+     * collation.
      */
     public function deleteRowsOfDeletedUsers()
     {
@@ -568,9 +654,13 @@ class Sharing
         foreach ($rows as $row) {
             $logins[(string) $row['login']] = true;
         }
-        $userTable = Common::prefixTable('user');
+        // one read of the user logins, compared without case (as the user table does), so a doubt keeps the rows
+        $users = array();
+        foreach (Db::fetchAll(sprintf('SELECT `login` FROM `%s`', Common::prefixTable('user'))) as $row) {
+            $users[mb_strtolower((string) $row['login'])] = true;
+        }
         foreach (array_keys($logins) as $login) {
-            if (!Db::fetchOne(sprintf('SELECT 1 FROM `%s` WHERE `login` = ?', $userTable), array((string) $login))) {
+            if (!isset($users[mb_strtolower((string) $login)])) {
                 $this->deleteAllForUser((string) $login);
             }
         }

@@ -76,19 +76,25 @@ on Feinwerk Dashboard Segment.
 
 1. Open the dashboard you want to share.
 2. Click **Share dashboard** in the bar at the top, next to the date and segment selection.
-3. Enter a name for recipients (up to 100 characters) and choose who may subscribe: **All users who
-   can see one of your websites**, or **Specific users** with a comma-separated list of logins. Admins
-   can also pick the users from a list.
+3. Enter a name for recipients (up to 100 characters) and choose who may subscribe: **Specific users** (the
+   default) with a comma-separated list of logins, or **All users who can see one of your websites**. Admins pick the
+   users from a list, which offers a search field when it is long; when the search finds nobody, the text can be added
+   as a login with one click, and **Enter logins instead** opens the field for typed logins. A share names at most 500
+   users.
 4. Click **Share**. The dialog confirms it and tells you where your colleagues find the dashboard.
 
-A dashboard has one share. When you open the dialog again for a dashboard you already share, it shows the current
-name and recipients, and **Update share** saves your changes. If a change means that some subscribers no longer
-receive the dashboard, the dialog asks first and says how many. Their copy stays, but it is no longer updated.
+A dashboard has one share. A shared dashboard reads **Shared** in the bar at the top and is marked in the Dashboard
+menu. When you open the dialog again for a dashboard you already share, it shows the current name and recipients (the
+selected users first), and **Update share** saves your changes once you have made one. If a change means that some
+subscribers no longer receive the dashboard, the dialog asks first and says how many. Their copy stays, but it is no
+longer updated. When you rename a share, the copies that still carry its former name take the new one; a name a
+subscriber gave their copy stays.
 
 **Import a shared dashboard**
 
 1. Click **Import dashboard** in the bar at the top (on your own dashboards and on synced copies).
-2. Choose a shared dashboard from the list and click **Subscribe**. The dashboard is added to your
+2. The dialog says how many dashboards are shared with you (with more than ten, its search finds them by name or
+   owner). Choose one and click **Subscribe**. The dashboard is added to your
    dashboards as a read-only copy, marked as synced from its owner. On the copy, widgets cannot be moved, closed or
    minimised, a changed widget setting (for example the number of rows) is not saved, and **Manage Dashboard** offers
    only what does not change the copy's content (for example *Create new dashboard*, *Export dashboard* and
@@ -108,7 +114,8 @@ invalid input answers with HTTP 400. Methods that return a list give at most 100
 `filter_limit=-1` (all entries); `filter_limit` and `filter_offset` page through them.
 
 Share a dashboard, or change its share (a dashboard has one share; `shareToAll=1` offers it to everyone who can see one
-of your websites, otherwise `targetLogins` lists logins separated by commas):
+of your websites, otherwise `targetLogins` lists at most 500 logins separated by commas; a synced copy cannot be
+shared, HTTP 400):
 
     index.php?module=API&method=FeinwerkDashboardSharing.shareDashboard&idDashboard=3&name=Team%20KPIs&targetLogins=anna,ben&format=json&token_auth=...
 
@@ -116,10 +123,11 @@ See what an update would do before you make it (how many subscribers would no lo
 
     index.php?module=API&method=FeinwerkDashboardSharing.getSharePreview&idDashboard=3&targetLogins=anna&format=json&token_auth=...
 
-Read the share of a dashboard, or all your shares:
+Read the share of a dashboard, all your shares, or only the numbers of your shared dashboards:
 
     index.php?module=API&method=FeinwerkDashboardSharing.getShareOfDashboard&idDashboard=3&format=json&token_auth=...
     index.php?module=API&method=FeinwerkDashboardSharing.getMyShares&filter_limit=-1&format=json&token_auth=...
+    index.php?module=API&method=FeinwerkDashboardSharing.getMySharedDashboardIds&filter_limit=-1&format=json&token_auth=...
 
 Stop sharing (subscribers keep their copy, which is no longer updated; the answer says how many):
 
@@ -130,7 +138,8 @@ List the dashboards shared with you, and subscribe to one (the answer is the num
     index.php?module=API&method=FeinwerkDashboardSharing.getAvailableShares&filter_limit=-1&format=json&token_auth=...
     index.php?module=API&method=FeinwerkDashboardSharing.subscribeToShare&idShare=5&format=json&token_auth=...
 
-Your synced copies, whether a dashboard is one, and updating a copy now (the dashboard does this whenever it is opened):
+Your synced copies, whether a dashboard is one, and updating a copy now (the dashboard does this whenever it is opened;
+a dashboard that is not one of your synced copies answers HTTP 404):
 
     index.php?module=API&method=FeinwerkDashboardSharing.getMyLinkedDashboards&filter_limit=-1&format=json&token_auth=...
     index.php?module=API&method=FeinwerkDashboardSharing.getLinkInfo&idDashboard=7&format=json&token_auth=...
@@ -150,6 +159,8 @@ the logins):
 - Subscribers see the owner's changes when they reopen the dashboard, not live while it is open.
 - A subscriber cannot change a synced copy through the dashboard; changes made through Matomo's API are replaced by
   the next sync. To change it, the owner edits the original.
+- A synced copy is brought up to date and kept read-only in Matomo's dashboard view. Shown on its own through
+  Matomo's Widgetize feature, it shows the state of its last sync there and its widgets are not locked.
 
 ## License
 

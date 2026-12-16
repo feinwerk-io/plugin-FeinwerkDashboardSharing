@@ -1,5 +1,5 @@
 /*
- * Feinwerk top bar fit, version 3. The same file in Feinwerk Dashboard Segment and Feinwerk Dashboard Sharing (copy it
+ * Feinwerk top bar fit, version 4. The same file in Feinwerk Dashboard Segment and Feinwerk Dashboard Sharing (copy it
  * byte-identical).
  *
  * The labels of these plugins' buttons in Matomo's top bar (website, date, segment) give way when the bar would otherwise
@@ -10,12 +10,13 @@
  * The fit shortens the fewest of them, in their order, that bring the bar to the fewest rows it can have, and none when
  * that saves no row or below 600 px, where Matomo stacks the controls in a column. A step that a later one has made
  * unnecessary is taken back, the latest first. It runs again on resize, on changes inside the bar and when a plugin calls
- * window.fwTopBar.schedule(). A newer copy replaces the functions of an older one and keeps its registrations; an equal or
- * older copy leaves the page to the one that runs.
+ * window.fwTopBar.schedule(). Only the bar on the page is watched, and only while it holds a registered button. A newer
+ * copy replaces the functions of an older one and keeps its registrations; an equal or older copy leaves the page to the
+ * one that runs.
  */
 (function () {
     'use strict';
-    var VERSION = 3;
+    var VERSION = 4;
     var current = window.fwTopBar;
     if (current && current.v >= VERSION) { return; }
 
@@ -25,6 +26,11 @@
     var observer = null;
     var resizing = false;
     var fitting = false;
+
+    // An older copy leaves its observer behind when a newer one takes over: the newer one stops it.
+    if (current && current.stopWatching) {
+        try { current.stopWatching(); } catch (e) { /* an older copy without a working stop */ }
+    }
 
     function bar() {
         return document.querySelector('.top_controls');
@@ -58,7 +64,12 @@
     api.fit = function () {
         var top = bar();
         var items = api.items.filter(attached).sort(function (a, b) { return a.order - b.order; });
-        if (!top || !items.length) { return; }
+        if (!top || !items.length) {
+            // no button of ours on this page: nothing to fit until one registers again
+            api.stopWatching();
+            return;
+        }
+        api.watch(); // a button that is on the page again without a new registration: the bar is watched again
         fitting = true;
         try {
             var apply = function (on) { items.forEach(function (item, i) { item.set(on[i]); }); };
@@ -108,6 +119,14 @@
         api.schedule();
     };
 
+    api.stopWatching = function () {
+        if (observer) {
+            try { observer.disconnect(); } catch (e) { /* already gone */ }
+        }
+        observer = null;
+        observed = null;
+    };
+
     api.watch = function () {
         if (!resizing) {
             resizing = true;
@@ -115,6 +134,7 @@
         }
         var top = bar();
         if (top && observed !== top && typeof window.MutationObserver === 'function') {
+            api.stopWatching(); // a replaced bar: its observer goes
             observed = top;
             // also a control shown or hidden by its style or class (Matomo shows Manage Dashboard so, after
             // the dashboard has loaded); not the title, which the buttons change themselves

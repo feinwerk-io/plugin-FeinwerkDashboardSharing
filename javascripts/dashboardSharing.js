@@ -8,8 +8,12 @@
  * Read-only marker (consumed by e.g. FeinwerkDashboardSegment): while a mirror dashboard is open,
  * window.FeinwerkDashboardSharing.readOnly === true and #dashboardWidgetsArea has the class
  * `fwsh-readonly`. The jQuery event `fwsh:readonlychange` is triggered on `document` whenever that
- * state is (re)determined. After an auto-sync replaced a mirror's layout and per-widget overrides on the
- * server, `fwsh:synced` is triggered on `document` with the dashboard id.
+ * state is (re)determined. After the auto-sync of a mirror (every visit) the server has replaced its per-widget
+ * overrides: `fwsh:synced` is triggered on `document` with the dashboard id and whether the copy is drawn again now
+ * (true: its widgets load again; false: the widgets on the page stay, a listener reloads what it needs itself).
+ * FeinwerkDashboardSegment reloads its widget settings on that event; until it sets
+ * `window.FeinwerkDashboardSegment.syncWithoutRedraw = true` (it can handle false), a copy is synced once per page
+ * load and always drawn again while it is on the page.
  *
  * @link    https://matomo.org
  * @license https://www.gnu.org/licenses/gpl-3.0.html GPL v3 or later
@@ -20,8 +24,9 @@
     var FeinwerkDashboardSharing = {
         readOnly: false,      // true on a subscribed (linked) dashboard
         linkedOwner: '',      // owner login of the currently-open subscribed dashboard (for the banner)
-        linkedDashboards: {}, // idDashboard -> owner login, for marking subscribed dashboards in the tab menu
-        synced: {}            // idDashboard -> true once auto-synced this page session
+        linkedDashboards: {}, // idDashboard -> owner login, for marking subscribed dashboards in the menu
+        sharedDashboards: {}, // idDashboard -> true for the user's own shared dashboards (menu marker, Share's label)
+        synced: {}            // idDashboard -> 'pending' while its auto-sync is on its way, 'done' once it answered
     };
 
     // Current dashboard id from the URL hash (category `Dashboard_Dashboard`, the id is the `subcategory`). null on
@@ -107,6 +112,30 @@
     function showMessage($area, text) {
         if (!$area) { return; }
         if (text) { $area.text(text).show(); } else { $area.text('').hide(); }
+        // a confirmation (the green notice) is read out through the dialog's live region
+        if (text && $area.hasClass('fwsh-notice') && typeof $area.closest === 'function') {
+            announce($area.closest('.fwsh-modal').find('.fwsh-live'), text);
+        }
+    }
+
+    // A live region announces a text reliably only when it is already in the page and its text changes: the dialog
+    // has one from the start, emptied first, so the same confirmation twice is read twice.
+    function announce($live, text) {
+        if (!$live || !$live.length) { return; }
+        $live.text('');
+        window.setTimeout(function () { $live.text(text); }, 100);
+    }
+
+    // For requests that can overlap (a list read again after each step): only the answer of the newest one is used, an
+    // older answer that arrives later is dropped. gate() starts a request's turn; turn(fn) wraps each of its callbacks.
+    function newestOnly() {
+        var newest = 0;
+        return function () { // one call per request: its callbacks share its turn
+            var mine = ++newest;
+            return function (fn) {
+                return function () { if (mine === newest) { return fn.apply(this, arguments); } };
+            };
+        };
     }
 
     // An id for an element that another one names itself by (aria-labelledby, aria-describedby).
@@ -143,9 +172,23 @@
 
     // A list that could not be loaded shows the error hint instead of staying empty. Also the rejection handler of
     // the request: Matomo 6 answers failed requests with HTTP 400/500, so ajaxHelper's promise rejects.
-    function showLoadError($container) {
+    function showLoadError($container, retry, alert) {
         $container.empty();
-        $container.append(window.$('<div class="fwsh-hint"></div>').text(_pk_translate('FeinwerkDashboardSharing_ShareError')));
+        // `alert`: in Matomo's warning box, where the answer is needed before the form can be trusted
+        var $hint = window.$('<div></div>').addClass(alert ? 'alert alert-warning fwsh-loadAlert' : 'fwsh-hint')
+            .text(_pk_translate('FeinwerkDashboardSharing_LoadError'));
+        if (typeof retry === 'function') {
+            var $again = window.$('<button type="button" class="fwsh-linkButton fwsh-retry"></button>').text(_pk_translate('FeinwerkDashboardSharing_TryAgain'));
+            $again.on('click', function () {
+                var hadFocus = document.activeElement === $again[0];
+                $container.empty().append(loadingHint());
+                // the button goes: the focus stays in the dialog, on the list that loads again
+                if (hadFocus && $container[0] && typeof $container[0].focus === 'function') { $container.attr('tabindex', '-1'); $container[0].focus(); }
+                retry();
+            });
+            $hint.append(document.createTextNode(' ')).append($again);
+        }
+        $container.append($hint);
     }
 
     // Publish whether the open dashboard is a read-only mirror (see file header).
@@ -247,8 +290,15 @@
     }
 
     // Where the share buttons go: a slot in Matomo's bar at the top (website, date, segment, Manage Dashboard), rendered
-    // through Template.nextToCalendar. Where the bar is missing, they sit in a row above the widgets (#fwshControls).
+    // through Template.nextToCalendar on every reporting page.
     var TOP_SLOT = '#fwsh-topcontrol-slot';
+
+    // Dashboard Segment reloads its widget settings on fwsh:synced. The released versions need a new drawing of the copy
+    // for that; a version that handles a sync without one says so with syncWithoutRedraw.
+    function segmentNeedsRedraw() {
+        var segment = window.FeinwerkDashboardSegment;
+        return !!segment && segment.syncWithoutRedraw !== true;
+    }
 
     // The dashboard that getLinkInfo has confirmed as the user's own (not a synced copy); null while that answer is
     // pending, so widgets rendering before it never put the buttons into the bar of a read-only copy.
@@ -265,12 +315,7 @@
     // Remove this plugin's controls (share/import buttons): on a read-only mirror dashboard and whenever the page context
     // changes (the top bar outlives the dashboard, so its buttons must go explicitly).
     function removeShareControls() {
-        window.$('#fwshControls').remove();
         window.$(TOP_SLOT).empty();
-    }
-
-    function stripDecorations() {
-        removeShareControls();
     }
 
     // The control that opened the dialog: the focus goes back there when the dialog closes.
@@ -305,17 +350,24 @@
         $head.append($close);
         var $body = window.$('<div class="fwsh-modalBody"></div>');
         var $message = window.$('<div class="alert alert-danger fwsh-message" role="alert" style="display:none"></div>');
-        var $notice = window.$('<div class="alert alert-success fwsh-notice" role="status" style="display:none"></div>');
+        var $notice = window.$('<div class="alert alert-success fwsh-notice" style="display:none"></div>');
         // in view also while the dialog is scrolled
         $body.append(window.$('<div class="fwsh-messages"></div>').append($message).append($notice));
         $body.data('fwshMessage', $message);
         $body.data('fwshNotice', $notice);
-        $box.append($head).append($body);
+        $box.append($head).append($body).append(window.$('<div class="fwsh-srOnly fwsh-live" role="status"></div>'));
         $overlay.append($box);
         $overlay.on('click', function (e) { if (e.target === $overlay[0]) { closeModal(); } });
         window.$(document).on('keydown.fwshModal', function (e) {
             if (e.key === 'Escape' || e.keyCode === 27) {
                 e.preventDefault();
+                // a filled search is cleared first (the ticks and the dialog stay)
+                var $field = window.$(document.activeElement);
+                if ($field.hasClass('fwsh-listSearch') && String($field.val() || '') !== '') {
+                    $field.val('');
+                    $field.trigger('input');
+                    return;
+                }
                 // an open confirm (Stop sharing, an update that drops subscribers) goes back one step first
                 var $back = $box.find('.fwsh-confirm .fwsh-confirmCancel').last();
                 // not while its request runs (the buttons are disabled): the action cannot be taken back any more
@@ -405,27 +457,57 @@
     // The dialog first answers whether and with
     // whom the open dashboard is shared, then shows the form; the user's other shares are folded below it.
     function shareStatusText(share) {
+        var named = shownTargets(share.targets);
         var who = share.share_to_all
             ? _pk_translate('FeinwerkDashboardSharing_ShareStatusAll')
-            : _pk_translate('FeinwerkDashboardSharing_ShareStatusWith', [(share.targets || []).join(', ')]);
+            : _pk_translate('FeinwerkDashboardSharing_ShareStatusWith', [named.shown.join(', ') + andMore(named.more)]);
         return who + ' ' + _pk_translate('FeinwerkDashboardSharing_Subscribers', [String(share.subscribers || 0)]) + '.';
     }
 
-    // The status text with each login in a span that keeps it on one line (a hyphen in a login is no place to break);
-    // the characters stay exactly as typed.
+    // A status line names at most six recipients: five and "and N more" (N is at least 2, so no plural form is needed).
+    function shownTargets(targets) {
+        var all = (targets || []).map(String);
+        return all.length <= 6 ? { shown: all, more: 0 } : { shown: all.slice(0, 5), more: all.length - 5 };
+    }
+
+    function andMore(more) {
+        return more ? ' ' + _pk_translate('FeinwerkDashboardSharing_ShareAndMore', [String(more)]) : '';
+    }
+
+    // The status sentence in pieces, each login a piece of its own ({text, login: true}), so the page can keep a login
+    // on one line. The sentence is split where the translation puts the list, so a short login that also occurs inside
+    // a word of the sentence is never taken for it. The pieces read exactly as shareStatusText().
+    function statusPieces(share) {
+        var subscribers = ' ' + _pk_translate('FeinwerkDashboardSharing_Subscribers', [String(share.subscribers || 0)]) + '.';
+        if (share.share_to_all) {
+            return [{ text: _pk_translate('FeinwerkDashboardSharing_ShareStatusAll') + subscribers }];
+        }
+        var marker = '\u0001';
+        var sentence = _pk_translate('FeinwerkDashboardSharing_ShareStatusWith', [marker]).split(marker);
+        var pieces = [{ text: sentence[0] }];
+        var named = shownTargets(share.targets);
+        named.shown.forEach(function (login, i) {
+            if (i > 0) {
+                pieces[pieces.length - 1].after = ','; // the comma stays with the login before it: no line starts with it
+                pieces.push({ text: ' ' });
+            }
+            pieces.push({ text: String(login), login: true });
+        });
+        if (named.more) { pieces.push({ text: andMore(named.more) }); }
+        pieces.push({ text: sentence.slice(1).join(marker) + subscribers });
+        return pieces;
+    }
+
+    // The status text with each login in a span that keeps it on one line (a hyphen in a login is no place to break).
     function statusTextNode(share) {
         var $text = window.$('<span class="fwsh-statusText"></span>');
-        var text = shareStatusText(share);
-        var logins = share.share_to_all ? [] : (share.targets || []).map(String).filter(function (t) { return t !== ''; });
-        var at = 0;
-        logins.forEach(function (login) {
-            var i = text.indexOf(login, at);
-            if (i === -1) { return; }
-            $text.append(document.createTextNode(text.slice(at, i)));
-            $text.append(window.$('<span class="fwsh-login"></span>').text(login));
-            at = i + login.length;
+        statusPieces(share).forEach(function (piece) {
+            if (piece.login) {
+                $text.append(window.$('<span class="fwsh-login"></span>').text(piece.text + (piece.after || '')));
+            } else {
+                $text.append(document.createTextNode(piece.text));
+            }
         });
-        $text.append(document.createTextNode(text.slice(at)));
         return $text;
     }
 
@@ -442,15 +524,23 @@
     }
 
     // The user's shares other than the one the form shows.
-    function otherShares(shares, existing) {
-        return (shares || []).filter(function (s) { return !existing || String(s.idshare) !== String(existing.idshare); });
+    // While the open dashboard's share could not be read (`unknown`), its own share is left out too, so it never shows
+    // as another share.
+    function otherShares(shares, existing, openId, unknown) {
+        return (shares || []).filter(function (s) {
+            if (existing) { return String(s.idshare) !== String(existing.idshare); }
+            return !(unknown && String(s.iddashboard) === String(openId));
+        });
     }
 
     function shareRow(s, $message, onDone, opts) {
-        var who = s.share_to_all ? _pk_translate('FeinwerkDashboardSharing_ShareToAllLabel') : (s.targets || []).join(', ');
+        // five recipients and "and N more" in the row (on a phone it wraps), all of them in its tooltip
+        var named = shownTargets(s.targets);
+        var all = s.share_to_all ? _pk_translate('FeinwerkDashboardSharing_ShareToAllLabel') : (s.targets || []).join(', ');
+        var who = s.share_to_all ? all : named.shown.join(', ') + andMore(named.more);
         var $row = window.$('<div class="fwsh-shareRow"></div>');
         var nameId = newId(); // the rows' buttons all read the same: each is described by its dashboard
-        $row.append(window.$('<span class="fwsh-shareName"></span>').attr('id', nameId).attr('title', s.name + ' → ' + who)
+        $row.append(window.$('<span class="fwsh-shareName"></span>').attr('id', nameId).attr('title', s.name + ' → ' + all)
             .append(window.$('<span></span>').text(s.name))
             .append(window.$('<span aria-hidden="true"></span>').text(' → '))
             .append(window.$('<span class="fwsh-srOnly"></span>').text(', '))
@@ -485,6 +575,90 @@
         return targets;
     }
 
+    // The most recipients one share may name, as the server (API::MAX_TARGETS).
+    var MAX_TARGETS = 500;
+    function tooManyTargets(targets) { return (targets || []).length > MAX_TARGETS; }
+
+    // What the form would save, the same for the same share: name trimmed, recipients sorted, each once. Update share
+    // stays inactive while the form still shows the saved share.
+    function formKey(name, shareToAll, targets) {
+        var list = shareToAll ? [] : collectTargets(targets, '').sort();
+        return JSON.stringify([String(name || '').trim(), shareToAll ? 1 : 0, list]);
+    }
+
+    // The user search of the share dialog: part of a login, in any case.
+    function matchesSearch(login, query) {
+        query = String(query || '').trim().toLowerCase();
+        return !query || String(login).toLowerCase().indexOf(query) !== -1;
+    }
+
+    // The import search: part of the dashboard's name or of its owner's login, in any case.
+    function matchesShare(share, query) {
+        return matchesSearch((share && share.name) || '', query) || matchesSearch((share && share.owner) || '', query);
+    }
+
+    // A login added from the search ("Add ... as login") joins the typed logins once, in the field's own format.
+    function addLogin(typed, login) {
+        login = String(login || '').trim();
+        var list = collectTargets([], typed);
+        if (login && list.indexOf(login) === -1) { list.push(login); }
+        return list.join(', ');
+    }
+
+    // The login field folds behind its link only while a user list is shown and nothing is typed in it.
+    function foldLogins(hasList, typed) {
+        return !!hasList && !String(typed || '').trim();
+    }
+
+    // A search field above a long list (more than SEARCH_FROM entries), with Matomo's search icon. It only hides the
+    // entries that do not match; a line says when nothing matches, `hideList` lets that line take the list's place (the
+    // dialog keeps its height), and `onEmpty` may offer a next step below it.
+    var SEARCH_FROM = 10;
+    function listSearch(o) {
+        var $field = window.$('<input type="search" class="fwsh-input fwsh-listSearch" />').addClass(o.className || '')
+            .attr('placeholder', o.label).attr('aria-label', o.label);
+        var $none = window.$('<div class="fwsh-hint fwsh-noMatch" role="status"></div>');
+        var $actions = window.$('<div class="fwsh-noMatchActions"></div>');
+        // the line and its next step together, directly below the search, in the list's place
+        var $box = window.$('<div class="fwsh-noMatchBox"></div>').append($none).append($actions);
+        var height = 0;
+        var lastShown = 1;
+        var active = function () { return String($field.val() || '').trim() !== ''; };
+        var apply = function () {
+            var query = String($field.val() || '');
+            var shown = 0;
+            if (lastShown > 0 && o.$list.is(':visible')) { height = o.$list.outerHeight(); }
+            o.$list.find(o.items).each(function () {
+                var match = o.match(this, query);
+                window.$(this).toggle(match);
+                if (match) { shown++; }
+            });
+            if (o.$list[0]) { o.$list[0].scrollTop = 0; } // the first matches in view
+            // nothing matches: the dialog keeps its height
+            if (o.hideList) {
+                o.$list.toggle(shown > 0);
+                $box.css('min-height', shown ? '' : height + 'px');
+            } else {
+                o.$list.css('min-height', shown ? '' : height + 'px');
+            }
+            lastShown = shown;
+            $none.text(shown ? '' : o.emptyText);
+            $actions.empty();
+            if (!shown && o.onEmpty && active()) { o.onEmpty($actions, query.trim()); }
+            if (o.onFilter) { o.onFilter(active()); }
+        };
+        $field.on('input', apply);
+        var $wrap = window.$('<div class="fwsh-searchWrap"></div>')
+            .append(window.$('<span class="icon-search fwsh-searchIcon" aria-hidden="true"></span>')).append($field);
+        return { $wrap: $wrap, $box: $box, $field: $field, apply: apply, active: active };
+    }
+
+    // How many dashboards the import panel offers (two texts: no plural forms needed).
+    function importCountText(count) {
+        return count === 1 ? _pk_translate('FeinwerkDashboardSharing_ImportCountOne')
+            : _pk_translate('FeinwerkDashboardSharing_ImportCountMany', [String(count)]);
+    }
+
     // What the top of the share dialog shows: the dashboard's share ('share'), that its details could not be read
     // ('error'), what sharing does ('intro', not shared) or nothing ('saved': just saved, its details not read yet).
     function statusKind(share, readFailed) {
@@ -514,25 +688,67 @@
             .val(currentDashboardName() || _pk_translate('FeinwerkDashboardSharing_DefaultShareName'));
         $body.append($name);
 
-        // who can subscribe
-        $body.append(window.$('<div class="fwsh-sectionTitle"></div>').text(_pk_translate('FeinwerkDashboardSharing_ShareWhoTitle')));
-        var $all = window.$('<input type="radio" name="fwshShareTarget" checked />');
-        $body.append(window.$('<label class="fwsh-radio"></label>').append($all)
+        // who can subscribe: a new share starts with specific users (nothing is shared with everyone by accident)
+        var whoId = newId();
+        $body.append(window.$('<div class="fwsh-sectionTitle"></div>').attr('id', whoId).text(_pk_translate('FeinwerkDashboardSharing_ShareWhoTitle')));
+        var $who = window.$('<div role="radiogroup"></div>').attr('aria-labelledby', whoId);
+        var $all = window.$('<input type="radio" name="fwshShareTarget" />');
+        $who.append(window.$('<label class="fwsh-radio"></label>').append($all)
             .append(window.$('<span></span>').text(_pk_translate('FeinwerkDashboardSharing_ShareToAll'))));
-        var $users = window.$('<input type="radio" name="fwshShareTarget" />');
-        $body.append(window.$('<label class="fwsh-radio"></label>').append($users)
+        var $users = window.$('<input type="radio" name="fwshShareTarget" checked />');
+        $who.append(window.$('<label class="fwsh-radio"></label>').append($users)
             .append(window.$('<span></span>').text(_pk_translate('FeinwerkDashboardSharing_ShareSpecificUsers'))));
+        $body.append($who);
 
         // "specific users" is always available: a checkbox list (admins) AND a free-text login
         // field, so it works even when the user list can't be shown (non-admins).
-        var $specific = window.$('<div class="fwsh-specific" style="display:none"></div>');
-        var $userList = window.$('<div class="fwsh-userList"></div>');
+        var $specific = window.$('<div class="fwsh-specific"></div>');
+        var $userList = window.$('<div class="fwsh-userList" role="group"></div>').attr('aria-label', _pk_translate('FeinwerkDashboardSharing_ShareSpecificUsers'));
         $userList.append(loadingHint());
         $specific.append($userList);
-        $specific.append(window.$('<label class="fwsh-label" for="fwshShareLogins"></label>').text(_pk_translate('FeinwerkDashboardSharing_ShareEnterLogins')));
+        var $selectedTotal = window.$('<div class="fwsh-hint fwsh-selectedTotal" aria-live="polite"></div>');
+        $specific.append($selectedTotal);
+        var $loginsLabel = window.$('<label class="fwsh-label" for="fwshShareLogins"></label>').text(_pk_translate('FeinwerkDashboardSharing_ShareEnterLogins'));
         var $logins = window.$('<input type="text" class="fwsh-input" id="fwshShareLogins" />');
-        $specific.append($logins);
+        // with a user list the login field waits behind a link: one place to find a person, the field for anyone else
+        var $loginsLink = window.$('<button type="button" class="fwsh-linkButton fwsh-loginsLink"></button>').text(_pk_translate('FeinwerkDashboardSharing_ShareEnterLoginsLink')).hide();
+        var loginsOpened = false; // opened by the user: it stays open
+        $loginsLink.on('click', function () { loginsOpened = true; showLogins(true); });
+        $specific.append($loginsLink).append($loginsLabel).append($logins);
         $body.append($specific);
+        function showLogins(focus) {
+            $loginsLink.hide();
+            $loginsLabel.show();
+            $logins.show();
+            if (focus) { focusIn($logins); }
+        }
+        function placeLogins() {
+            if (!loginsOpened && foldLogins(listed.length > 0, $logins.val())) {
+                $loginsLabel.hide();
+                $logins.hide();
+                $loginsLink.show();
+            } else {
+                showLogins(false);
+            }
+        }
+
+        // Share waits while the dialog loads, previews or saves (busy). An existing share's form is its baseline: Update
+        // share waits for a change of it. A new share, or one whose read failed, can be saved at once.
+        var busy = true;
+        var baseline = null;
+        function currentKey() {
+            var toAll = $all.is(':checked');
+            var checked = [];
+            $userList.find('.fwsh-userCb:checked').each(function () { checked.push(window.$(this).val()); });
+            return formKey($name.val(), toAll, toAll ? [] : collectTargets(checked, $logins.val()));
+        }
+        function updateShareButton() {
+            $share.prop('disabled', busy || (baseline !== null && currentKey() === baseline));
+        }
+        function setBusy(on) { busy = !!on; updateShareButton(); }
+        function keepAsBaseline() { baseline = currentKey(); updateShareButton(); }
+        // the focus after a step: on Share when it can be used, else on Cancel (never on a disabled button)
+        function focusMain() { focusIn($share.prop('disabled') ? $cancel : $share); }
 
         // Both answers are needed before the form shows the share: the user list (for the ticks) and the dashboard's
         // share. Until then the button waits, so a click cannot save over recipients that have not been shown yet.
@@ -543,7 +759,19 @@
             shareKnown = true;
             renderStatus();
             renderOthers();
-            $share.prop('disabled', false);
+            setBusy(false);
+            focusStart();
+        }
+
+        // Where the dialog starts once it knows the dashboard: on a shared dashboard its status line (what is shared,
+        // with whom; on a phone no keyboard opens over the dialog), on a new share the name. Not when the user has
+        // moved on meanwhile.
+        function focusStart() {
+            var at = document.activeElement;
+            var box = $body.closest('.fwsh-modal')[0] || $body[0]; // the header's close button counts too
+            if (at && at !== $status[0] && box && box.contains(at)) { return; }
+            var $line = $status.find('.fwsh-statusLine');
+            focusIn(existing && existing.idshare && $line.length ? $line : $name);
         }
 
         // the form shows the dashboard's share (existing), if it has one
@@ -563,16 +791,85 @@
                     $logins.val(split.typed);
                 }
                 $share.text(_pk_translate('FeinwerkDashboardSharing_UpdateShareSubmit'));
+                groupSelected();
+                keepAsBaseline();
             }
+            placeLogins(); // a recipient without a tick stays in view, whichever answer came first
         }
 
-        function loadForm() {
-            // cache-busted so a stale (empty) response from before isn't reused
-            dsAjax('getShareableUsers', { _: (new Date()).getTime() }).then(function (users) {
+        // The ticked users of a shared dashboard come first, under "Selected (N)"; the others follow under "Other users".
+        // The rows are moved, never copied: each login keeps its one checkbox. They stay where they are while the dialog
+        // is open, so a click never moves a row away under the pointer.
+        var $selectedHead = null;
+        function groupSelected() {
+            $userList.find('.fwsh-userGroup').remove();
+            $selectedHead = null;
+            // the list's own order first, so a user who is no longer ticked goes back to their place
+            var position = {};
+            listed.forEach(function (login, i) { position[login] = i; });
+            var items = [];
+            $userList.find('.fwsh-userItem').each(function () {
+                items.push({ el: this, at: position[window.$(this).find('.fwsh-userCb').val()] });
+            });
+            // each row's place read once: thousands of users sort at once
+            items.sort(function (x, y) { return x.at - y.at; }).forEach(function (item) { $userList.append(item.el); });
+            var $checked = $userList.find('.fwsh-userCb:checked').closest('.fwsh-userItem');
+            if (!$checked.length) { return; }
+            // the heading counts the rows under it (they stay in place); the line below the list counts every tick
+            $selectedHead = window.$('<div class="fwsh-userGroup"></div>')
+                .text(_pk_translate('FeinwerkDashboardSharing_ShareSelectedUsers', [String($checked.length)]));
+            $userList.prepend($checked).prepend($selectedHead);
+            if ($userList.find('.fwsh-userItem').length > $checked.length) {
+                $checked.last().after(window.$('<div class="fwsh-userGroup"></div>').text(_pk_translate('FeinwerkDashboardSharing_ShareOtherUsers')));
+            }
+            $userList.find('.fwsh-userGroup').toggle(!searching()); // headings only for the whole list
+            countSelected();
+        }
+        function countSelected() {
+            var ticked = $userList.find('.fwsh-userCb:checked').length;
+            // only once someone is ticked: a new share starts without the line
+            $selectedTotal.text(listed.length && ticked ? _pk_translate('FeinwerkDashboardSharing_ShareSelectedTotal', [String(ticked)]) : '');
+        }
+
+        // A long user list gets a search field above it: it hides the rows that do not match, the ticks stay.
+        var search = null;
+        function searching() { return !!search && search.active(); }
+        function addSearch(count) {
+            if (count <= SEARCH_FROM || search) { return; }
+            search = listSearch({
+                $list: $userList,
+                items: '.fwsh-userItem',
+                className: 'fwsh-userSearch',
+                label: _pk_translate('FeinwerkDashboardSharing_ShareSearchUsers'),
+                emptyText: _pk_translate('FeinwerkDashboardSharing_ShareNoUsersFound'),
+                hideList: true,
+                match: function (el, query) { return matchesSearch(window.$(el).find('.fwsh-userCb').val(), query); },
+                // nobody found: the text can still be a recipient's login (one place to find or add a person)
+                onEmpty: function ($actions, query) {
+                    var $add = window.$('<button type="button" class="fwsh-linkButton fwsh-addLogin"></button>')
+                        .text(_pk_translate('FeinwerkDashboardSharing_ShareAddLogin', [query]));
+                    $add.on('click', function () {
+                        $logins.val(addLogin($logins.val(), query));
+                        search.$field.val('');
+                        search.apply();
+                        showLogins(true); // the login is where the user can see and change it
+                        updateShareButton();
+                    });
+                    $actions.append($add);
+                },
+                onFilter: function (on) { $userList.find('.fwsh-userGroup').toggle(!on); } // headings only for the whole list
+            });
+            $userList.before(search.$wrap).after(search.$box);
+        }
+
+        // The user list; after a failure Try again reads it once more. A list that comes later takes over the typed
+        // logins it shows as ticks, so nothing the user typed or the share holds is lost.
+        function loadUsers(first) {
+            dsAjax('getShareableUsers', {}).then(function (users) {
                 $userList.empty();
                 if (!users || !users.length) {
                     $userList.append(window.$('<div class="fwsh-hint"></div>').text(_pk_translate('FeinwerkDashboardSharing_ShareUsersAdminOnly')));
-                    loaded();
+                    if (first) { loaded(); }
                     return;
                 }
                 listed = users;
@@ -582,16 +879,50 @@
                     $l.append(window.$('<span></span>').text(u));
                     $userList.append($l);
                 });
-                loaded();
-            }, function () { showLoadError($userList); loaded(); });
+                addSearch(users.length);
+                if (first) { loaded(); placeLogins(); countSelected(); return; }
+                var split = splitTargets(collectTargets([], $logins.val()), listed);
+                $userList.find('.fwsh-userCb').each(function () {
+                    window.$(this).prop('checked', split.checked.indexOf(window.$(this).val()) !== -1);
+                });
+                $logins.val(split.typed);
+                groupSelected();
+                placeLogins();
+                updateShareButton();
+            }, function () {
+                showLoadError($userList, function () { loadUsers(false); });
+                if (first) { loaded(); }
+            });
+        }
+
+        function loadForm() {
+            loadUsers(true);
             // without the answer the button still works: sharing again updates the share on the server either way
-            dsAjax('getShareOfDashboard', { idDashboard: id, _: (new Date()).getTime() }).then(function (share) {
+            dsAjax('getShareOfDashboard', { idDashboard: id }).then(function (share) {
                 existing = share && share.idshare ? share : null;
                 loaded();
             }, function () { prefillFailed = true; loaded(); });
         }
-        $all.on('change', function () { $specific.hide(); });
-        $users.on('change', function () { $specific.show(); });
+
+        // Try again after the share could not be read: the form then shows it, if there is one.
+        function retryPrefill() {
+            var turn = newestShare();
+            dsAjax('getShareOfDashboard', { idDashboard: id }).then(turn(function (share) {
+                existing = share && share.idshare ? share : null;
+                prefillFailed = false;
+                fillForm();
+                renderStatus();
+                renderOthers();
+                // the form shows the share now, over what may have been typed meanwhile: say so
+                if (existing) { showMessage($message, _pk_translate('FeinwerkDashboardSharing_ShareAlreadyShared')); }
+            }), turn(function () { renderStatus(); }));
+        }
+
+        $all.on('change', function () { $specific.hide(); updateShareButton(); });
+        $users.on('change', function () { $specific.show(); updateShareButton(); });
+        $userList.on('change', '.fwsh-userCb', function () { countSelected(); updateShareButton(); });
+        $name.on('input', updateShareButton);
+        $logins.on('input', updateShareButton);
 
         // the user's other shares, folded below the form
         var $othersToggle = window.$('<button type="button" class="fwsh-linkButton fwsh-disclosure" aria-expanded="false" aria-controls="fwshOtherShares"></button>').hide();
@@ -609,7 +940,7 @@
         var prefillFailed = false; // the dashboard's share could not be read: do not claim it is not shared
 
         // Share waits for the preview or the save of an update
-        function saving() { return !!$share.prop('disabled'); }
+        function saving() { return busy; }
 
         // The status line and the list are drawn anew when their answers arrive, also over a question that was opened
         // meanwhile: then the footer it had hidden comes back. The focus, if it went with the question, stays in the
@@ -625,19 +956,20 @@
             $status.empty();
             var kind = statusKind(existing, prefillFailed);
             if (kind === 'share') {
-                var $line = window.$('<div class="alert fwsh-statusLine"></div>').addClass(statusLead ? 'alert-success' : 'alert-info');
-                $line.append(window.$('<strong class="fwsh-statusLead" role="status"></strong>').text(statusLead ? statusLead + ' ' : ''));
+                // focusable, so the dialog of a shared dashboard can start here (see focusStart)
+                var $line = window.$('<div class="alert fwsh-statusLine"></div>').attr('tabindex', '-1').addClass(statusLead ? 'alert-success' : 'alert-info');
+                $line.append(window.$('<strong class="fwsh-statusLead"></strong>').text(statusLead ? statusLead + ' ' : ''));
                 $line.append(statusTextNode(existing));
                 var $stop = window.$('<button type="button" class="fwsh-linkButton fwsh-danger"></button>').text(_pk_translate('FeinwerkDashboardSharing_Unshare'));
                 var shown = existing;
                 $stop.on('click', function () {
-                    confirmUnshare(shown, $line, $message, function (gone) { onUnshared(gone); refresh(); focusIn($share); },
+                    confirmUnshare(shown, $line, $message, function (gone) { onUnshared(gone); refresh(); focusIn($cancel); },
                         { $footer: $footer, inside: true, busy: saving });
                 });
                 $line.append(document.createTextNode(' ')).append($stop);
                 $status.append($line);
             } else if (kind === 'error') {
-                showLoadError($status);
+                showLoadError($status, function () { retryPrefill(); }, true);
             } else if (kind === 'intro') {
                 $status.append(window.$('<p class="fwsh-intro"></p>').text(_pk_translate('FeinwerkDashboardSharing_ShareButtonTooltip')));
             }
@@ -646,13 +978,14 @@
 
         function renderOthers() {
             if (!shareKnown || shares === null) { return; }
-            var list = otherShares(shares, existing);
+            var list = otherShares(shares, existing, id, prefillFailed);
             $others.empty();
             list.forEach(function (s) {
                 $others.append(shareRow(s, $message, function (gone) { focusAfterOthers = true; onUnshared(gone); refresh(); },
                     { $footer: $footer, busy: saving }));
             });
-            $othersToggle.text(_pk_translate('FeinwerkDashboardSharing_OtherShares', [String(list.length)]));
+            $othersToggle.empty().append(window.$('<span class="fwsh-disclosureIcon" aria-hidden="true"></span>'))
+                .append(window.$('<span></span>').text(_pk_translate('FeinwerkDashboardSharing_OtherShares', [String(list.length)])));
             if (list.length) {
                 $othersToggle.show();
             } else {
@@ -662,40 +995,45 @@
             // after a stopped share in the list: the focus stays in the dialog (the toggle, or Share when the list is gone)
             if (focusAfterOthers) {
                 focusAfterOthers = false;
-                focusIn(list.length ? $othersToggle : $share);
+                if (list.length) { focusIn($othersToggle); } else { focusMain(); }
             }
             afterRedraw();
         }
         var focusAfterOthers = false;
 
+        var newestShares = newestOnly();
+        var newestShare = newestOnly();
         function loadShares() {
-            dsAjax('getMyShares', { _: (new Date()).getTime() }).then(function (list) {
+            var turn = newestShares();
+            dsAjax('getMyShares', {}).then(turn(function (list) {
                 shares = list || [];
+                followShares(shares);
                 renderOthers();
-            }, function () {
+            }), turn(function () {
                 // the list could not be loaded: say so where it would be, unfolded
                 shares = null;
                 $othersToggle.hide();
-                showLoadError($others);
+                showLoadError($others, function () { loadShares(); });
                 $others.show();
                 afterRedraw();
-            });
+            }));
         }
 
         // after a save or a stopped share: the status line and the list from the server
         function refresh() {
-            dsAjax('getShareOfDashboard', { idDashboard: id, _: (new Date()).getTime() }).then(function (share) {
+            var turn = newestShare();
+            dsAjax('getShareOfDashboard', { idDashboard: id }).then(turn(function (share) {
                 existing = share && share.idshare ? share : null;
                 prefillFailed = false;
                 renderStatus();
                 renderOthers();
                 if (statusLead && $body[0]) { $body[0].scrollTop = 0; } // the confirmation stands at the top of the dialog
-            }, function () {
+            }), turn(function () {
                 // the save itself worked: its confirmation does not depend on the answer that should have led to it
                 if (statusLead) { prefillFailed = false; showMessage($notice, statusLead); }
                 renderStatus();
                 renderOthers();
-            });
+            }));
             loadShares();
         }
 
@@ -703,49 +1041,58 @@
         var $footer = window.$('<div class="fwsh-footer"></div>');
         var $cancel = window.$('<button type="button" class="btn btn-outline fwsh-btn"></button>').text(_pk_translate('FeinwerkDashboardSharing_Cancel'));
         $cancel.on('click', closeModal);
-        var $share = window.$('<button type="button" class="btn fwsh-btn fwsh-btnPrimary fwsh-primary" disabled></button>').text(_pk_translate('FeinwerkDashboardSharing_ShareSubmit'));
+        var $share = window.$('<button type="button" class="btn fwsh-btn fwsh-primary" disabled></button>').text(_pk_translate('FeinwerkDashboardSharing_ShareSubmit'));
 
         function onUnshared(share) {
+            if (share && share.iddashboard !== undefined) { markShared(share.iddashboard, false); }
             existing = shareAfterUnshare(existing, share);
             statusLead = null;
             if (!existing) {
                 $share.text(_pk_translate('FeinwerkDashboardSharing_ShareSubmit'));
                 $cancel.text(_pk_translate('FeinwerkDashboardSharing_Cancel'));
+                baseline = null; // no share any more: sharing again needs no change first
+                updateShareButton();
             }
             showMessage($notice, _pk_translate('FeinwerkDashboardSharing_ShareStopped'));
         }
 
         function save(shareToAll, targets, updating) {
-            $share.prop('disabled', true);
+            setBusy(true);
+            var sentName = $name.val();
+            var sentKey = formKey(sentName, shareToAll, targets); // what the server gets, not what the form shows later
             dsAjax('shareDashboard', { idDashboard: id },
-                { name: $name.val(), shareToAll: shareToAll, targetLogins: targets.join(',') }
+                { name: sentName, shareToAll: shareToAll, targetLogins: targets.join(',') }
             ).then(function (result) {
                 existing = { idshare: result && result.idShare };
-                $share.prop('disabled', false).text(_pk_translate('FeinwerkDashboardSharing_UpdateShareSubmit'));
+                $share.text(_pk_translate('FeinwerkDashboardSharing_UpdateShareSubmit'));
                 $cancel.text(_pk_translate('FeinwerkDashboardSharing_Close'));
-                focusIn($share);
-                // one box: the status line leads with the result (announced through its role=status part)
+                baseline = sentKey; // an edit made while the save was on its way stays a change
+                setBusy(false);
+                markShared(id, true);
+                focusMain();
+                // one box: the status line leads with the result, read out through the dialog's live region
                 showMessage($notice, '');
                 statusLead = updating ? _pk_translate('FeinwerkDashboardSharing_ShareUpdated')
                     : _pk_translate('FeinwerkDashboardSharing_ShareSaved', [_pk_translate('FeinwerkDashboardSharing_ImportButton')]);
+                announce(window.$('.fwsh-modal .fwsh-live'), statusLead);
                 refresh();
             }, function (xhr) {
-                $share.prop('disabled', false);
+                setBusy(false);
                 showMessage($message, errorText('shareDashboard', xhr));
-                focusIn($share);
+                focusMain();
             });
         }
 
         // An update that drops subscribers asks once, above the buttons, and says how many lose their updates.
         // The footer hides meanwhile, so there is one pair of buttons; Cancel (and Escape) goes back to the form.
         function confirmLosing(count, onYes) {
-            if (!takeBackOpenQuestion()) { $share.prop('disabled', false); return; }
+            if (!takeBackOpenQuestion()) { setBusy(false); return; }
             var $confirm = questionBox(_pk_translate('FeinwerkDashboardSharing_ShareUpdateLosing', [String(count)]), true)
                 .addClass('fwsh-confirmFooter');
-            var $yes = window.$('<button type="button" class="btn fwsh-btn fwsh-btnPrimary fwsh-primary"></button>').text(_pk_translate('FeinwerkDashboardSharing_UpdateShareSubmit'));
+            var $yes = window.$('<button type="button" class="btn fwsh-btn fwsh-primary"></button>').text(_pk_translate('FeinwerkDashboardSharing_UpdateShareSubmit'));
             var $no = window.$('<button type="button" class="btn btn-outline fwsh-btn fwsh-confirmCancel"></button>').text(_pk_translate('FeinwerkDashboardSharing_Cancel'));
             $yes.on('click', function () { $confirm.remove(); $footer.show(); onYes(); });
-            $no.on('click', function () { $confirm.remove(); $footer.show(); $share.prop('disabled', false); focusIn($share); });
+            $no.on('click', function () { $confirm.remove(); $footer.show(); setBusy(false); focusMain(); });
             $confirm.append($no).append($yes);
             $footer.hide().before($confirm);
             focusIn($no);
@@ -760,7 +1107,13 @@
                 targets = collectTargets(checked, $logins.val());
                 if (!targets.length) {
                     showMessage($message, _pk_translate('FeinwerkDashboardSharing_ShareNeedsTarget'));
-                    focusIn($logins);
+                    // where the user can choose: the search, else the (opened) login field
+                    if (search) { focusIn(search.$field); } else { showLogins(true); }
+                    return;
+                }
+                if (tooManyTargets(targets)) {
+                    showMessage($message, _pk_translate('FeinwerkDashboardSharing_ShareTooManyTargets', [String(MAX_TARGETS)]));
+                    focusIn($all);
                     return;
                 }
             }
@@ -768,32 +1121,32 @@
             showMessage($notice, '');
             if (statusLead) { statusLead = null; renderStatus(); }
             // always the server's answer first: it knows whether the dashboard is shared, also when the form does not
-            $share.prop('disabled', true);
-            dsAjax('getSharePreview', { idDashboard: id, shareToAll: shareToAll, targetLogins: targets.join(','), _: (new Date()).getTime() })
+            setBusy(true);
+            dsAjax('getSharePreview', { idDashboard: id, shareToAll: shareToAll, targetLogins: targets.join(',') })
                 .then(function (preview) {
                     var next = afterPreview(preview, existing);
                     if (next === 'reload') {
                         // read the share again and show it; the user checks it and clicks again
-                        dsAjax('getShareOfDashboard', { idDashboard: id, _: (new Date()).getTime() }).then(function (share) {
+                        dsAjax('getShareOfDashboard', { idDashboard: id }).then(function (share) {
                             existing = share && share.idshare ? share : null;
                             prefillFailed = false;
                             fillForm();
                             renderStatus();
                             renderOthers();
-                            $share.prop('disabled', false);
+                            setBusy(false);
                             showMessage($message, _pk_translate('FeinwerkDashboardSharing_ShareAlreadyShared'));
-                            focusIn($share);
+                            focusMain();
                         }, function (xhr) {
-                            $share.prop('disabled', false);
+                            setBusy(false);
                             showMessage($message, errorText('shareDashboard', xhr));
-                            focusIn($share);
+                            focusMain();
                         });
                         return;
                     }
                     if (next === 'error') {
-                        $share.prop('disabled', false);
+                        setBusy(false);
                         showMessage($message, errorText('shareDashboard', null));
-                        focusIn($share);
+                        focusMain();
                         return;
                     }
                     if (next === 'ask') {
@@ -802,16 +1155,18 @@
                     }
                     save(shareToAll, targets, next === 'update');
                 }, function (xhr) {
-                    $share.prop('disabled', false);
+                    setBusy(false);
                     showMessage($message, errorText('shareDashboard', xhr));
-                    focusIn($share);
+                    focusMain();
                 });
         });
         $footer.append($cancel).append($share);
         $body.append($footer);
         loadShares();
         loadForm();
-        focusIn($name);
+        // inside the dialog at once, on the part that loads; focusStart() moves on when it knows the dashboard
+        $status.attr('tabindex', '-1');
+        focusIn($status);
     }
 
     // The page's URL hash with the dashboard $id open (after subscribing, the new copy is shown).
@@ -862,8 +1217,23 @@
                 focusFooterClose(takeFocus);
                 return;
             }
+            var search = null;
+            if (shares.length > SEARCH_FROM) {
+                // a long list: the search (name or owner) says how many there are
+                search = listSearch({
+                    $list: $list,
+                    items: '.fwsh-availRow',
+                    className: 'fwsh-availSearch',
+                    label: _pk_translate('FeinwerkDashboardSharing_ImportSearch', [String(shares.length)]),
+                    emptyText: _pk_translate('FeinwerkDashboardSharing_ImportNoMatch'),
+                    match: function (el, query) { return matchesShare(window.$(el).data('fwshShare'), query); }
+                });
+                $list.append(search.$wrap).append(search.$box);
+            } else {
+                $list.append(window.$('<p class="fwsh-intro fwsh-availCount"></p>').text(importCountText(shares.length)));
+            }
             shares.forEach(function (s) {
-                var $row = window.$('<div class="fwsh-shareRow fwsh-availRow"></div>');
+                var $row = window.$('<div class="fwsh-shareRow fwsh-availRow"></div>').data('fwshShare', s);
                 // the name and, below it, who shares it: a long name gives way, the owner stays readable
                 var sharedBy = _pk_translate('FeinwerkDashboardSharing_SharedBy', [s.owner]);
                 var nameId = newId();
@@ -871,8 +1241,8 @@
                     .append(window.$('<span class="fwsh-availName"></span>').attr('title', s.name).text(s.name))
                     .append(window.$('<span class="fwsh-availOwner"></span>').attr('title', sharedBy).text(sharedBy)));
                 // a filled button only when it is the only one (one main action per dialog)
-                var $sub = window.$(shares.length === 1 ? '<button type="button" class="btn fwsh-btn fwsh-btnPrimary fwsh-primary"></button>'
-                    : '<button type="button" class="btn btn-outline fwsh-btn fwsh-btnSubscribe"></button>').text(_pk_translate('FeinwerkDashboardSharing_Subscribe'));
+                var $sub = window.$(shares.length === 1 ? '<button type="button" class="btn fwsh-btn fwsh-primary"></button>'
+                    : '<button type="button" class="btn btn-outline fwsh-btn"></button>').text(_pk_translate('FeinwerkDashboardSharing_Subscribe'));
                 $sub.attr('aria-describedby', nameId);
                 $sub.on('click', function () {
                     showMessage($message, '');
@@ -898,9 +1268,16 @@
             });
             // into the list, unless the user has moved on from the dialog's start (the close button)
             if (takeFocus || (document.activeElement && window.$(document.activeElement).hasClass('fwsh-modalClose'))) {
-                focusIn($list.find('button').first());
+                // the search on a wide screen; on a phone the first row (a search field would open the keyboard)
+                focusIn(search && window.innerWidth > 600 ? search.$field : $list.find('button').first());
             }
-        }, function () { showLoadError($list); focusFooterClose(takeFocus); });
+        }, function () {
+            showLoadError($list, function () { loadAvailableShares($list, $message, true); });
+            // on Try again, unless the user has moved on (Enter must not close the panel by surprise)
+            if (takeFocus || (document.activeElement && window.$(document.activeElement).hasClass('fwsh-modalClose'))) {
+                focusIn($list.find('.fwsh-retry'));
+            }
+        });
     }
 
     // Nothing to choose in the import dialog: the focus moves from the x to the footer's Close (Enter closes), unless
@@ -909,14 +1286,6 @@
         if (force || (document.activeElement && window.$(document.activeElement).hasClass('fwsh-modalClose'))) {
             focusIn(window.$('.fwsh-modal .fwsh-footer .fwsh-btn').first());
         }
-    }
-
-    function makeIconButton(iconClass, label, onClick) {
-        var $b = window.$('<button type="button" class="btn btn-outline fwsh-btn"></button>');
-        $b.append(window.$('<span class="' + iconClass + '"></span>'));
-        $b.append(document.createTextNode(' ' + label));
-        $b.on('click', function (e) { e.stopPropagation(); onClick(); });
-        return $b;
     }
 
     // A button in Matomo's own top-control markup (as Dashboard.DashboardSettings, "Manage Dashboard"), so it looks like
@@ -937,10 +1306,10 @@
         return $ctrl;
     }
 
-    // Compact top bar: when Matomo's top bar would otherwise need another row, the two buttons
-    // show only their icons; the label stays for screen readers (visually hidden) and leads the tooltip. Which buttons
-    // give way decides the shared javascripts/fwtopbar.js (the same file in FeinwerkDashboardSegment, whose button goes
-    // first): both plugins register there, so they also give way together when only both save the row.
+    // Compact top bar: when Matomo's top bar would otherwise need another row, a button shows only its icon; the label
+    // stays for screen readers (visually hidden) and leads the tooltip. Which buttons give way decides the shared
+    // javascripts/fwtopbar.js (the same file in FeinwerkDashboardSegment, whose button goes first): both plugins register
+    // each button there (see registerTopBar), so they also give way together when only all of them save the row.
     function setCompact($controls, on) {
         $controls.toggleClass('fwsh-topControl--compact', !!on);
         $controls.find('a.title').each(function () {
@@ -949,18 +1318,45 @@
         });
     }
 
+    // One registration per button, between Dashboard Segment's two steps (10 and 30): Import gives way first (20), Share
+    // later (25). Share never shows only its icon while Import keeps its label: its step takes Import along, also when
+    // the fit takes back Import's own step because Share's alone saves the row.
+    var compactSteps = { import: false, share: false };
     function registerTopBar() {
-        var $controls = window.$(TOP_SLOT).find('.fwsh-topControl');
         var fit = window.fwTopBar;
-        if (!$controls.length || !$controls[0] || !fit || typeof fit.register !== 'function') { return; }
-        fit.register({
-            el: $controls[0],
-            order: 20,
-            set: function (on) { setCompact(window.$(TOP_SLOT).find('.fwsh-topControl'), on); }
+        if (!fit || typeof fit.register !== 'function') { return; }
+        compactSteps = { import: false, share: false };
+        var control = function (link) { return window.$(TOP_SLOT).find(link).closest('.fwsh-topControl'); };
+        var apply = function () {
+            setCompact(control('.fwsh-shareLink'), compactSteps.share);
+            setCompact(control('.fwsh-availLink'), compactSteps.share || compactSteps.import);
+        };
+        [['import', '.fwsh-availLink', 20], ['share', '.fwsh-shareLink', 25]].forEach(function (button) {
+            var $control = control(button[1]);
+            if (!$control.length || !$control[0]) { return; }
+            fit.register({ el: $control[0], order: button[2], set: function (on) { compactSteps[button[0]] = !!on; apply(); } });
         });
     }
 
-    // The share and import buttons, only while an editable dashboard is open. This plugin owns them, so they work with
+    // Share's label and tooltip: on a shared dashboard it reads "Shared", so the state shows without opening the dialog.
+    function shareButtonTexts(shared) {
+        return shared
+            ? { label: _pk_translate('FeinwerkDashboardSharing_ShareButtonShared'), tooltip: _pk_translate('FeinwerkDashboardSharing_ShareButtonSharedTooltip') }
+            : { label: _pk_translate('FeinwerkDashboardSharing_ShareButton'), tooltip: _pk_translate('FeinwerkDashboardSharing_ShareButtonTooltip') };
+    }
+
+    function labelShareButton() {
+        var $link = window.$(TOP_SLOT).find('.fwsh-shareLink');
+        if (!$link.length) { return; }
+        var id = currentDashboardId();
+        var texts = shareButtonTexts(id !== null && Object.prototype.hasOwnProperty.call(FeinwerkDashboardSharing.sharedDashboards, id));
+        $link.data('fwshLabel', texts.label).data('fwshTooltip', texts.tooltip);
+        $link.find('.fwsh-topControlText').text(texts.label);
+        var compact = $link.closest('.fwsh-topControl').hasClass('fwsh-topControl--compact');
+        $link.attr('title', compact ? texts.label + '\n' + texts.tooltip : texts.tooltip);
+    }
+
+    // The share and import buttons, while a dashboard of the user's own or a synced copy is open. This plugin owns them, so they work with
     // or without FeinwerkDashboardSegment installed (whose button sits right before them in the bar).
     // Which buttons the bar gets: Share and Import on an own dashboard; on a synced copy Import only (sharing a copy is
     // not possible, importing another dashboard is).
@@ -984,17 +1380,10 @@
             }
             $slot.append(makeTopControl('fwsh-availLink', 'icon-download', _pk_translate('FeinwerkDashboardSharing_ImportButton'),
                 _pk_translate('FeinwerkDashboardSharing_ImportButtonTooltip'), openAvailablePanel));
+            labelShareButton();
             registerTopBar();
             return;
         }
-        var $area = window.$('#dashboardWidgetsArea');
-        if (!$area.length) { return; }
-        var $wrap = window.$('<div id="fwshControls" class="fwsh-shareControls"></div>');
-        if (controls.indexOf('share') !== -1) {
-            $wrap.append(makeIconButton('icon-export', _pk_translate('FeinwerkDashboardSharing_ShareDashboard'), openShareDialog).addClass('fwsh-shareLink'));
-        }
-        $wrap.append(makeIconButton('icon-download', _pk_translate('FeinwerkDashboardSharing_SharedDashboards'), openAvailablePanel).addClass('fwsh-availLink'));
-        $area.before($wrap);
     }
 
     function removeLinkedBanner() { window.$('#fwshLinked').remove(); }
@@ -1020,10 +1409,8 @@
         if (!$area.length) { return; }
         // Matomo's own info notice (light and dark)
         var $b = window.$('<div id="fwshLinked" class="alert alert-info fwsh-linked"></div>');
+        // empty at first: a screen reader reads out what comes into it once it is on the page
         var $done = window.$('<span class="fwsh-linkedDone" role="status"></span>');
-        if (greeting !== null && greeting === String(currentDashboardId())) {
-            $done.text(_pk_translate('FeinwerkDashboardSharing_SubscribedDone') + ' ');
-        }
         $b.append($done);
         $b.append(window.$('<span class="fwsh-linkedText"></span>').text(_pk_translate('FeinwerkDashboardSharing_SyncedNotice', [owner || '?'])));
         var $unsub = window.$('<button type="button" class="fwsh-linkButton"></button>').text(_pk_translate('FeinwerkDashboardSharing_Unsubscribe'));
@@ -1070,6 +1457,9 @@
         });
         $b.append(document.createTextNode(' ')).append($unsub).append($msg);
         $area.before($b);
+        if (greeting !== null && greeting === String(currentDashboardId())) {
+            announce($done, _pk_translate('FeinwerkDashboardSharing_SubscribedDone') + ' ');
+        }
     }
 
     // Entry point for (re)entering a dashboard: subscribed/linked dashboards auto-sync from source.
@@ -1106,30 +1496,36 @@
         }
         requestLinkInfo(id, onLost).then(function (info) {
             if (!current()) { return; } // the user has moved on, or a newer request answers for this dashboard
+            markLinked(id, info && info.linked ? (info.owner || '') : null);
             if (info && info.linked) {
                 FeinwerkDashboardSharing.readOnly = true;
                 FeinwerkDashboardSharing.linkedOwner = info.owner || '';
                 setReadOnlyMarker(true);
-                stripDecorations();
+                removeShareControls();
                 copyDashboardId = id;
                 showLinkedBanner(info.owner);
                 injectShareControls(); // Import only
-                if (!FeinwerkDashboardSharing.synced[id]) {
-                    FeinwerkDashboardSharing.synced[id] = true;
+                // Every visit brings the copy up to date, one request at a time per copy; once per page load where
+                // Dashboard Segment needs a new drawing after each sync (each sync would draw the copy twice).
+                var syncState = FeinwerkDashboardSharing.synced[id];
+                if (syncState !== 'pending' && !(syncState === 'done' && segmentNeedsRedraw())) {
+                    FeinwerkDashboardSharing.synced[id] = 'pending';
                     dsAjax('syncLinkedDashboard', {}, { idDashboard: id }, true).then(function (result) {
+                        FeinwerkDashboardSharing.synced[id] = 'done';
                         if (currentDashboardId() !== id) { return; } // left meanwhile: the next visit loads the new layout
-                        reloadDashboardArea(id);
-                        // The server replaced the copy's layout and per-widget overrides: let other plugins that
-                        // loaded them for this page (FeinwerkDashboardSegment) read them again.
-                        if (result && result.synced) { window.$(document).trigger('fwsh:synced', [id]); }
+                        if (!result || !result.synced) { return; }
+                        // Drawn again when the layout changed (a server that does not say so: changed), and where
+                        // Dashboard Segment needs it: it reloads its widget settings on fwsh:synced, and only a new
+                        // drawing shows them.
+                        var redraw = result.changed !== false || segmentNeedsRedraw();
+                        if (redraw) { reloadDashboardArea(id); }
+                        // The server replaced the copy's per-widget overrides: let other plugins that loaded them for
+                        // this page (FeinwerkDashboardSegment) read them again.
+                        window.$(document).trigger('fwsh:synced', [id, redraw]);
                     }, function () { delete FeinwerkDashboardSharing.synced[id]; }); // not synced: the next visit asks again
                 }
             } else {
-                editableDashboardId = id;
-                FeinwerkDashboardSharing.readOnly = false;
-                setReadOnlyMarker(false);
-                removeLinkedBanner();
-                injectShareControls();
+                showAsOwn();
             }
         }, function () {
             if (!current()) { return; }
@@ -1139,44 +1535,106 @@
 
     // ---- "shared" marker on dashboard tabs --------------------------------------------------
 
-    // Links to the user's dashboards: Matomo 5's reporting menu (desktop + mobile; not the site selector, whose
-    // links point to the same dashboards on other sites), and the older dashboard tab menu.
-    var DASHBOARD_MENU_LINKS = '#secondNavBar .reportingMenu a[href*="category=Dashboard_Dashboard"], #Dashboard a[data-iddashboard]';
+    // Links to the user's dashboards in Matomo's reporting menu (desktop + mobile; not the site selector, whose links
+    // point to the same dashboards on other sites).
+    var DASHBOARD_MENU_LINKS = '#secondNavBar .reportingMenu a[href*="category=Dashboard_Dashboard"]';
 
-    // Dashboard id a menu link opens, or null. The reporting menu has it in the hash
-    // (category=Dashboard_Dashboard&subcategory=<id>), the tab menu in data-iddashboard.
-    function menuLinkDashboardId(href, dataId) {
-        if (dataId) { return String(dataId); }
+    // Dashboard id a menu link opens (category=Dashboard_Dashboard&subcategory=<id> in its hash), or null.
+    function menuLinkDashboardId(href) {
         href = String(href || '');
         if (!/[?#&]category=Dashboard_Dashboard(&|$)/.test(href)) { return null; }
         var m = /[?#&]subcategory=(\d+)(&|$)/.exec(href);
         return m ? m[1] : null;
     }
 
+    // What a dashboard's menu link shows: 'copy' (a synced copy, with its owner), 'shared' (one of the user's own that
+    // they share) or null. A copy wins: old data may hold a share of a copy.
+    function markerKind(id, linked, shared) {
+        if (id === null) { return null; }
+        if (Object.prototype.hasOwnProperty.call(linked, id)) { return 'copy'; }
+        return Object.prototype.hasOwnProperty.call(shared, id) ? 'shared' : null;
+    }
+
     function decorateTabs() {
         var linked = FeinwerkDashboardSharing.linkedDashboards;
+        var shared = FeinwerkDashboardSharing.sharedDashboards;
         window.$(DASHBOARD_MENU_LINKS).each(function () {
             var $a = window.$(this);
-            var id = menuLinkDashboardId($a.attr('href'), $a.attr('data-iddashboard'));
-            if (id !== null && Object.prototype.hasOwnProperty.call(linked, id) && !$a.find('.fwsh-sharedTabIcon').length) {
-                $a.append(window.$('<span class="fwsh-sharedTabIcon icon-users"></span>'));
-                $a.attr('title', _pk_translate('FeinwerkDashboardSharing_SyncedBadge', [linked[id] || '?']));
-            }
+            var id = menuLinkDashboardId($a.attr('href'));
+            var kind = markerKind(id, linked, shared);
+            var $icon = $a.find('.fwsh-sharedTabIcon');
+            var has = $icon.length ? ($icon.hasClass('fwsh-ownShared') ? 'shared' : 'copy') : null;
+            var title = kind === 'copy' ? _pk_translate('FeinwerkDashboardSharing_SyncedBadge', [linked[id] || '?'])
+                : _pk_translate('FeinwerkDashboardSharing_SharedByYouBadge');
+            if (kind === has && (!kind || $a.attr('title') === title)) { return; }
+            // a marker that no longer fits (a stopped share, a new dashboard with a removed copy's id) goes with its tooltip
+            $icon.remove();
+            $a.find('.fwsh-tabMarkerText').remove();
+            if (kind === null) { $a.removeAttr('title'); return; }
+            // the icon is decoration; screen readers get its meaning as text
+            $a.append(window.$('<span class="fwsh-sharedTabIcon" aria-hidden="true"></span>')
+                .addClass(kind === 'copy' ? 'icon-users' : 'icon-export fwsh-ownShared'));
+            $a.append(window.$('<span class="fwsh-srOnly fwsh-tabMarkerText"></span>').text(', ' + title));
+            $a.attr('title', title);
         });
     }
 
-    function loadLinkedDashboards() {
-        dsAjax('getMyLinkedDashboards', {}).then(function (list) {
+    // What the share dialog has just changed: the menu and Share's label follow without a reload. A menu answer that
+    // comes later is older than that and no longer replaces the list.
+    var sharedFromDialog = false;
+    function markShared(id, on) {
+        var key = String(id);
+        var shared = FeinwerkDashboardSharing.sharedDashboards;
+        if (on) { shared[key] = true; } else { delete shared[key]; }
+        sharedFromDialog = true;
+        decorateTabs();
+        labelShareButton();
+    }
+
+    // The user's shares as the dialog has just read them (getMyShares) are the whole list: a dashboard that still has
+    // another share (older versions left some twice) keeps its marker after one of them is stopped.
+    function followShares(list) {
+        var shared = {};
+        (list || []).forEach(function (s) { shared[String(s.iddashboard)] = true; });
+        FeinwerkDashboardSharing.sharedDashboards = shared;
+        sharedFromDialog = true;
+        decorateTabs();
+        labelShareButton();
+    }
+
+    // What getLinkInfo has just said about a dashboard corrects the marker list read at page load.
+    function markLinked(id, owner) {
+        var key = String(id);
+        var linked = FeinwerkDashboardSharing.linkedDashboards;
+        var had = Object.prototype.hasOwnProperty.call(linked, key);
+        if (owner === null && had) { delete linked[key]; } else if (owner !== null && (!had || linked[key] !== owner)) { linked[key] = owner; } else { return; }
+        decorateTabs();
+    }
+
+    // The marker belongs to Matomo's reporting menu; admin pages and embedded dashboards have none.
+    function hasDashboardMenu() {
+        return !!(document.querySelector && document.querySelector('#secondNavBar.Menu--dashboard'));
+    }
+
+    // The user's synced copies and shared dashboards, in one request per page.
+    function loadMenuMarkers() {
+        dsAjax('getMenuMarkers', {}).then(function (markers) {
             var map = {};
-            (list || []).forEach(function (d) { map[String(d.iddashboard)] = d.owner; });
+            ((markers && markers.copies) || []).forEach(function (d) { map[String(d.iddashboard)] = d.owner; });
             FeinwerkDashboardSharing.linkedDashboards = map;
+            if (!sharedFromDialog) {
+                var shared = {};
+                ((markers && markers.shared) || []).forEach(function (id) { shared[String(id)] = true; });
+                FeinwerkDashboardSharing.sharedDashboards = shared;
+            }
             decorateTabs();
+            labelShareButton();
         }, function () {});
     }
 
     // The menu is built/rebuilt asynchronously (Vue); watch it and (re)apply the marker.
     function watchTabs(retries) {
-        var menu = document.getElementById('secondNavBar') || document.getElementById('Dashboard');
+        var menu = document.getElementById('secondNavBar');
         if (menu && window.MutationObserver) {
             decorateTabs();
             new window.MutationObserver(function () { decorateTabs(); })
@@ -1188,7 +1646,7 @@
         }
     }
 
-    // Expose helpers (also used by tests/jsSmoke.js). Keep any marker already published.
+    // Expose helpers (also used by tests/jsSmoke.js).
     FeinwerkDashboardSharing.setReadOnlyMarker = setReadOnlyMarker;
     FeinwerkDashboardSharing.enterDashboard = enterDashboard;
     FeinwerkDashboardSharing.menuLinkDashboardId = menuLinkDashboardId;
@@ -1204,11 +1662,25 @@
     FeinwerkDashboardSharing.splitTargets = splitTargets;
     FeinwerkDashboardSharing.afterPreview = afterPreview;
     FeinwerkDashboardSharing.shareStatusText = shareStatusText;
+    FeinwerkDashboardSharing.statusPieces = statusPieces;
+    FeinwerkDashboardSharing.newestOnly = newestOnly;
+    FeinwerkDashboardSharing.hasDashboardMenu = hasDashboardMenu;
     FeinwerkDashboardSharing.otherShares = otherShares;
     FeinwerkDashboardSharing.topControlsFor = topControlsFor;
     FeinwerkDashboardSharing.shareAfterUnshare = shareAfterUnshare;
     FeinwerkDashboardSharing.hashForDashboard = hashForDashboard;
     FeinwerkDashboardSharing.collectTargets = collectTargets;
+    FeinwerkDashboardSharing.shownTargets = shownTargets;
+    FeinwerkDashboardSharing.shareButtonTexts = shareButtonTexts;
+    FeinwerkDashboardSharing.matchesShare = matchesShare;
+    FeinwerkDashboardSharing.addLogin = addLogin;
+    FeinwerkDashboardSharing.foldLogins = foldLogins;
+    FeinwerkDashboardSharing.markerKind = markerKind;
+    FeinwerkDashboardSharing.followShares = followShares;
+    FeinwerkDashboardSharing.formKey = formKey;
+    FeinwerkDashboardSharing.matchesSearch = matchesSearch;
+    FeinwerkDashboardSharing.tooManyTargets = tooManyTargets;
+    FeinwerkDashboardSharing.importCountText = importCountText;
     FeinwerkDashboardSharing.firstDashboardUrl = firstDashboardUrl;
     window.FeinwerkDashboardSharing = FeinwerkDashboardSharing;
 
@@ -1242,8 +1714,10 @@
 
         takeGreeting();
         enterDashboard();
-        loadLinkedDashboards();
-        watchTabs();
+        if (hasDashboardMenu()) {
+            loadMenuMarkers();
+            watchTabs();
+        }
 
         var lastContext = currentIdSite() + '|' + currentDashboardId();
         function onContextMaybeChanged() {

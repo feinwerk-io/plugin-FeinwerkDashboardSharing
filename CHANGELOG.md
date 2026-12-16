@@ -1,5 +1,32 @@
 # Changelog
 
+## 5.5.0
+
+- A synced copy is brought up to date every time you open it, also when you switch to it from the menu, and its widgets
+  load only once when the owner has not changed it. With Feinwerk Dashboard Segment active, this follows with Dashboard
+  Segment's next release.
+- The share dialog starts new shares with "Specific users", offers a search field for long user lists, shows the
+  selected users of a share first and activates "Update share" once you have changed something. A list that cannot be
+  loaded offers "Try again". When the search finds nobody, you can add the text as a login with one click; the field
+  for typed logins opens with "Enter logins instead". A line below the list says how many users are selected.
+- The share dialog of a shared dashboard opens on what is shared and with whom, so on a phone no keyboard covers it.
+- A shared dashboard reads "Shared" in the bar at the top and is marked in the Dashboard menu.
+- When the bar at the top is short of space, "Import dashboard" shows only its icon before "Share dashboard" does.
+- The status line of the share dialog names up to five recipients and how many more; the import dialog says how many
+  dashboards are shared with you and offers a search by name or owner when more than ten are; on a phone your other
+  shares take two lines.
+- The installation page of the Feinwerk Connector finds an installed connector more reliably.
+- Renaming a share renames the copies that still carry its former name; a name a subscriber gave their copy stays.
+- A share names at most 500 users.
+- API: syncLinkedDashboard answers HTTP 404 for a dashboard that is not one of your synced copies, a synced copy cannot
+  be shared (HTTP 400), and getMySharedDashboardIds lists the numbers of your shared dashboards.
+- A synced copy removed while the plugin was not active (for example during an update of Matomo) no longer leaves its
+  subscription behind: it is dropped once the plugin runs again, so it does not take over the next dashboard you create
+  or that is copied to you.
+- Your main dashboard can be shared before you have changed it.
+- Pages without the dashboard menu (Administration, embedded dashboards) no longer ask for your synced copies.
+- Screen readers read out the confirmations of the share dialog; the audience choice and the user list are named groups.
+
 ## 5.4.1
 
 - Cancel, Close, Stop sharing and the other secondary actions in the dialogs are outlined buttons and no longer look like
