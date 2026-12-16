@@ -12,12 +12,6 @@
     }
 }
 
-.fwsh-link {
-    color: ~"var(--theme-color-link, #1d72b8)";
-    cursor: pointer;
-    text-decoration: underline dotted;
-}
-
 // A button that looks like a link (Stop sharing, Unsubscribe): a real button for keyboard and screen readers.
 .fwsh-linkButton {
     background: none;
@@ -112,14 +106,6 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     }
 }
 
-// Where Matomo's top bar is missing, the buttons sit in a row above the widgets.
-.fwsh-shareControls {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin: 6px 0 10px;
-}
-
 // "shared/subscribed" marker on a dashboard tab in the menu
 .fwsh-sharedTabIcon {
     pointer-events: none; // a click must reach the menu link itself (Matomo's dashboard dropdown checks the target)
@@ -175,6 +161,14 @@ body.fwsh-readonlyDashboard .dashboard-manager {
         padding-top: 10px;
         border-top: 1px solid ~"var(--theme-color-border, #eee)";
     }
+}
+
+// A disabled filled button (Share while the dialog loads, Update share before a change) in Matomo's disabled colours:
+// Matomo 5.0 draws it white on light grey, which cannot be read.
+.btn.fwsh-btn:not(.btn-outline)[disabled],
+.btn.fwsh-btn:not(.btn-outline)[disabled]:hover {
+    background: ~"var(--theme-color-background-disabled, #d9d9d9)" !important;
+    color: ~"var(--theme-color-text-on-disabled, #666)" !important;
 }
 
 // Every action but the main one is Matomo's outlined button, so every action looks like one. Matomo fills a focused one
@@ -318,8 +312,9 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     color: inherit;
     text-decoration: none;
 
-    &::before { content: "\25B8"; display: inline-block; width: 1em; transition: transform 0.15s; }
-    &[aria-expanded="true"]::before { transform: rotate(90deg); }
+    .fwsh-disclosureIcon::before { content: "\25B8"; }
+    .fwsh-disclosureIcon { display: inline-block; width: 1em; transition: transform 0.15s; text-decoration: none; }
+    &[aria-expanded="true"] .fwsh-disclosureIcon { transform: rotate(90deg); }
     &:hover, &:focus-visible { text-decoration: underline; }
 }
 
@@ -360,10 +355,52 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     &:hover { background: ~"var(--theme-color-background-tinyContrast, #f2f7fc)"; }
 }
 
-.fwsh-hint { color: ~"var(--theme-color-text-lighter, #888)"; font-size: 12px; margin: 4px 0; }
+.fwsh-hint {
+    color: ~"var(--theme-color-text-lighter, #6b6b6b)"; // the fallback (Matomo 5) at 4.5:1 on white
+    font-size: 12px;
+    margin: 4px 0;
+    .fwshInDarkMode({ color: ~"var(--theme-color-text-lighter, #a8a8a8)"; });
+}
+.fwsh-hint .fwsh-retry { font-size: 12px; }
+.fwsh-noMatch:empty { margin: 0; } // rendered while empty: a screen reader announces the text when it comes
+.fwsh-noMatchActions:empty { display: none; }
+.fwsh-noMatchActions { margin: 0 0 6px; font-size: 13px; }
+.fwsh-loadAlert { margin: 0; font-size: 13px; }
+.fwsh-selectedTotal:empty { margin: 0; } // rendered while empty: a screen reader announces the first count
+.fwsh-selectedTotal { margin: 0 0 6px; }
+.fwsh-loginsLink { display: inline-block; margin: 2px 0 8px; font-size: 13px; }
+// the import panel's search sits above its rows
+.fwsh-availList > .fwsh-searchWrap { margin-bottom: 6px; }
+
+// A long user list: the search above it; the ticked users of a share first, each group under a small heading.
+.fwsh-searchWrap { position: relative; }
+.fwsh-searchIcon {
+    position: absolute;
+    left: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: ~"var(--theme-color-text-light, #555)";
+    pointer-events: none;
+}
+.fwsh-modal .fwsh-searchWrap input.fwsh-listSearch {
+    margin-bottom: 0;
+    padding-left: 24px;
+    box-sizing: border-box; // the placeholder keeps Matomo's own colour, as in its own search fields
+}
+.fwsh-userGroup {
+    padding: 4px 6px 2px;
+    font-size: 12px;
+    font-weight: bold;
+    color: ~"var(--theme-color-text-light, #555)";
+}
+.fwsh-userItem + .fwsh-userGroup { margin-top: 4px; border-top: 1px solid ~"var(--theme-color-border, #f0f0f0)"; }
+
+// how many dashboards the import panel offers, above the first row (which then keeps its line on top)
+.fwsh-availCount { margin: 0 0 4px; }
+.fwsh-availCount + .fwsh-shareRow { border-top: 0; }
 
 // The buttons are Matomo's own (.btn for the main action, .btn.btn-outline for the others); the main action's colour
-// comes from .fwsh-primary in primaryButton.css; .fwsh-btn and .fwsh-btnPrimary stay as hooks for scripts.
+// comes from .fwsh-primary in primaryButton.css.
 
 .fwsh-footer {
     display: flex;
@@ -400,7 +437,10 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     // the count and the action keep their one line; the name gives way
     .fwsh-shareMeta,
     > button { flex: 0 0 auto; white-space: nowrap; }
-    .fwsh-shareMeta { color: ~"var(--theme-color-text-lighter, #888)"; }
+    .fwsh-shareMeta {
+        color: ~"var(--theme-color-text-lighter, #6b6b6b)";
+        .fwshInDarkMode({ color: ~"var(--theme-color-text-lighter, #a8a8a8)"; });
+    }
 
     // the focus ring clear of the next row's line
     + .fwsh-confirm { padding-bottom: 8px; }
@@ -426,6 +466,10 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 // ones side by side where their labels fit, else a row each.
 @media (max-width: 600px) {
     .fwsh-modalBody { scroll-padding-bottom: 130px; } // the footer's buttons take two rows
+    // the user's other shares in two lines: the name with its recipients, then the count and Stop sharing
+    .fwsh-otherShares .fwsh-shareRow { flex-wrap: wrap; row-gap: 2px; }
+    .fwsh-otherShares .fwsh-shareName { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
+    .fwsh-otherShares .fwsh-shareMeta { margin-right: auto; }
     .fwsh-linked .fwsh-confirm { display: flex; }
     .fwsh-confirm > .btn,
     .fwsh-footer > .btn { flex: 1 1 auto; }

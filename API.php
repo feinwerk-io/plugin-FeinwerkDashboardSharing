@@ -24,6 +24,9 @@ use Piwik\Plugins\FeinwerkDashboardSharing\LoginMatch;
  */
 class API extends \Piwik\Plugin\API
 {
+    /** The most recipients one share may name (shareDashboard, getSharePreview). */
+    const MAX_TARGETS = 500;
+
     /** @var Sharing */
     private $sharing;
     /** @var SharingService */
@@ -57,11 +60,15 @@ class API extends \Piwik\Plugin\API
      * one website the owner can see.
      *
      * @unsanitized
-     * @param int $idDashboard id of one of your dashboards (Dashboard.getDashboards); 404 if it is not yours
+     * @param int $idDashboard id of one of your dashboards (Dashboard.getDashboards); 404 if it is not yours, 400 if it
+     *                         is a synced copy of someone else's dashboard (getMyLinkedDashboards)
      * @param string $name the name subscribers see for their copy; trimmed, at most 100 characters, empty becomes
-     *                     'Shared dashboard'; stored as entered and always output as text
+     *                     'Shared dashboard'; stored as entered and always output as text. Renaming a share renames
+     *                     the copies that still carry its former name, unless a subscriber has another dashboard of
+     *                     the new name; a name a subscriber gave their copy stays
      * @param string|array $targetLogins recipients: logins separated by commas (or an array of logins); spaces around a
-     *                                   login are removed; ignored when $shareToAll is true. Default ''
+     *                                   login are removed, a login named twice counts once; at most 500 (400 above);
+     *                                   ignored when $shareToAll is true. Default ''
      * @param bool $shareToAll true (1) shares with every user who has a website in common with you, false (0, default)
      *                         only with $targetLogins; false with no target login answers 400
      * @return int the id of the share that was created or updated (idshare)
@@ -70,12 +77,21 @@ class API extends \Piwik\Plugin\API
     {
         $login = $this->checkAndGetLogin();
         $this->checkDashboardOwnedBy($login, $idDashboard);
+        $this->checkNotACopy($login, $idDashboard);
         $targets = $this->targetsOf($targetLogins, $shareToAll);
         $name = $this->shareName($name);
+        if ($idDashboard === 1) {
+            // a user who never changed their dashboard has only Matomo's default, not stored yet: store it, so the share
+            // has a source (only once the request is valid: a refused one changes nothing)
+            $this->sharingService->storeDefaultDashboardIfNone($login);
+        }
 
         $existing = $this->shareOfDashboard($login, $idDashboard);
         if ($existing) {
             $this->sharing->updateShare((int) $existing['idshare'], $name, $shareToAll, $shareToAll ? array() : $targets);
+            if (isset($existing['name']) && (string) $existing['name'] !== $name) {
+                $this->renameCopiesOf((int) $existing['idshare'], (string) $existing['name'], $name);
+            }
             return (int) $existing['idshare'];
         }
 
@@ -132,6 +148,7 @@ class API extends \Piwik\Plugin\API
     {
         $login = $this->checkAndGetLogin();
         $this->checkDashboardOwnedBy($login, $idDashboard);
+        $this->checkNotACopy($login, $idDashboard);
         $targets = $this->targetsOf($targetLogins, $shareToAll);
 
         $share = $this->shareOfDashboard($login, $idDashboard);
@@ -267,7 +284,8 @@ class API extends \Piwik\Plugin\API
      * Subscribe to a share: creates your synced read-only copy of the owner's dashboard, which is brought up to date
      * every time you open it. Subscribing again to the same share returns the same copy.
      *
-     * @param int $idShare id of a share offered to you (getAvailableShares); 404 if it is unknown or not offered to you
+     * @param int $idShare id of a share offered to you (getAvailableShares); 404 if it is unknown or not offered to you;
+     *                     409 if a copy of it is already linked for another spelling of your login
      * @return int the id of your copy (idDashboard)
      */
     public function subscribeToShare(int $idShare): int
@@ -313,22 +331,28 @@ class API extends \Piwik\Plugin\API
 
     /**
      * Bring one of your synced copies up to date with the owner's dashboard now (the dashboard does this on its own
-     * every time the copy is opened). Overwrites the copy's layout.
+     * every time the copy is opened). Overwrites the copy's layout when the owner's has changed.
      *
-     * @param int $idDashboard id of one of your synced copies (getMyLinkedDashboards)
-     * @return array{synced:bool} synced: true if the copy was updated; false if it is no synced copy, the share or the
-     *         owner's dashboard is gone, or you no longer have a website in common with the owner (the copy stays as it
-     *         was)
+     * @param int $idDashboard id of one of your synced copies (getMyLinkedDashboards); 404 if it is not one
+     * @return array{synced:bool, changed:bool} synced: true if the copy was brought up to date; false if the copy, the
+     *         share or the owner's dashboard is gone, or you no longer have a website in common with the owner (the copy
+     *         stays as it was); changed: true when the copy's layout was rewritten, false when it already matched (the
+     *         widgets' own settings may still have been updated)
      */
     public function syncLinkedDashboard(int $idDashboard): array
     {
         $login = $this->checkAndGetLogin();
         $link = $this->sharing->getLink($login, $idDashboard);
-        $share = $link ? $this->sharing->getShare($link['idshare']) : false;
-        if ($share && !$this->shareAccess()->isVisibleToCurrentUser($share['owner_login'])) {
-            return array('synced' => false); // no website in common with the owner any more: keep the last copy as it is
+        if (!$link) {
+            throw new NotFoundException(sprintf('idDashboard %d is not a synced copy of yours. Your synced copies: FeinwerkDashboardSharing.getMyLinkedDashboards.', $idDashboard));
         }
-        return array('synced' => $this->sharingService->syncLink($login, $idDashboard));
+        $share = $this->sharing->getShare($link['idshare']);
+        if ($share && !$this->shareAccess()->isVisibleToCurrentUser($share['owner_login'])) {
+            return array('synced' => false, 'changed' => false); // no website in common with the owner any more: keep the copy
+        }
+        $changed = false;
+        $synced = $this->sharingService->syncLink($login, $idDashboard, $changed);
+        return array('synced' => $synced, 'changed' => $synced && $changed);
     }
 
     /**
@@ -356,11 +380,31 @@ class API extends \Piwik\Plugin\API
      * filter_limit and filter_offset page through them.
      *
      * @return array<array{iddashboard:int, owner:string}> iddashboard: your copy; owner: the login of the user who
-     *         shared it, '' when that share no longer exists
+     *         shared it (a copy whose share no longer exists is not listed; getLinkInfo still knows it)
      */
     public function getMyLinkedDashboards(): array
     {
         return $this->sharing->getSubscribedDashboards($this->checkAndGetLogin());
+    }
+
+    /**
+     * The ids of your dashboards that you share (the dashboard menu marks them). getMyShares() gives the details.
+     *
+     * Over the HTTP API Matomo returns at most 100 rows unless the request says otherwise: filter_limit=-1 returns all,
+     * filter_limit and filter_offset page through them.
+     *
+     * @return int[] ids of your shared dashboards, ascending, each once
+     */
+    public function getMySharedDashboardIds(): array
+    {
+        $ids = array();
+        foreach ($this->sharing->getSharesByOwner($this->checkAndGetLogin()) ?: array() as $share) {
+            $ids[(int) $share['iddashboard']] = true;
+        }
+        $ids = array_keys($ids);
+        sort($ids);
+
+        return $ids;
     }
 
     /**
@@ -421,11 +465,24 @@ class API extends \Piwik\Plugin\API
      */
     private function targetsOf($targetLogins, bool $shareToAll): array
     {
+        if ($shareToAll) {
+            return array(); // shared with everyone: the login list is ignored, as documented
+        }
         $targets = is_array($targetLogins) ? $targetLogins : explode(',', (string) $targetLogins);
-        $targets = array_values(array_filter(array_map(function ($target) {
+        $targets = array_values(array_unique(array_filter(array_map(function ($target) {
             return is_scalar($target) ? trim((string) $target) : '';
-        }, $targets), 'strlen'));
-        if (!$shareToAll && empty($targets)) {
+        }, $targets), static function (string $target): bool {
+            return $target !== '';
+        })));
+        if (count($targets) > self::MAX_TARGETS) {
+            throw new InvalidRequestException(sprintf('targetLogins: %d recipients, a share has at most %d. Share with everyone (shareToAll=1) or name fewer recipients.', count($targets), self::MAX_TARGETS));
+        }
+        foreach ($targets as $target) {
+            if (mb_strlen($target) > 100) {
+                throw new InvalidRequestException(sprintf('targetLogins: "%s..." is longer than a Matomo login can be (100 characters). Give logins separated by commas.', mb_substr($target, 0, 30)));
+            }
+        }
+        if (empty($targets)) {
             throw new InvalidRequestException('A share needs at least one target user: targetLogins is empty. Give at least one login (comma-separated), or set shareToAll=1.');
         }
 
@@ -455,14 +512,39 @@ class API extends \Piwik\Plugin\API
         return Piwik::getCurrentUserLogin();
     }
 
+    /** The share is updated already: a failed rename of its copies is logged, and the copies keep their names. */
+    private function renameCopiesOf(int $idShare, string $oldName, string $newName): void
+    {
+        try {
+            $this->sharingService->renameCopies($idShare, $oldName, $newName);
+        } catch (\Throwable $e) {
+            try {
+                \Piwik\Container\StaticContainer::get(\Piwik\Log\LoggerInterface::class)->warning('FeinwerkDashboardSharing: renaming the copies of share ' . $idShare . ' failed: ' . $e->getMessage());
+            } catch (\Throwable $e2) {
+                // no logger: nothing else to do
+            }
+        }
+    }
+
+    /** A synced copy is someone else's dashboard: it cannot be shared (400). */
+    private function checkNotACopy(string $login, int $idDashboard): void
+    {
+        if ($this->sharing->getLink($login, $idDashboard)) {
+            throw new InvalidRequestException(sprintf('idDashboard %d is a synced copy of someone else\'s dashboard and cannot be shared. Share one of your own dashboards (Dashboard.getDashboards without FeinwerkDashboardSharing.getMyLinkedDashboards).', $idDashboard));
+        }
+    }
+
     private function checkDashboardOwnedBy(string $login, int $idDashboard): void
     {
+        if ($idDashboard === 1 && empty($this->dashboardModel->getAllDashboardsForUser($login))) {
+            return; // Matomo's default dashboard, shown as id 1 until the user first changes it (not stored yet)
+        }
         if (!$this->dashboardExists($login, $idDashboard)) {
             throw new NotFoundException(sprintf('Dashboard not found: idDashboard %d is not one of your dashboards. Your dashboards: Dashboard.getDashboards.', $idDashboard));
         }
     }
 
-    /** True when $login still has a dashboard with this id (used to drop/skip dead shares). */
+    /** True when $login has a stored dashboard with this id. */
     private function dashboardExists(string $login, int $idDashboard): bool
     {
         $rows = $this->dashboardModel->getLayoutForUser($login, $idDashboard);

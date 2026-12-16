@@ -10,19 +10,28 @@
 namespace Piwik\Plugins\FeinwerkDashboardSharing;
 
 /**
- * Daily clean-up of shares whose source dashboard is gone (SharingService::deleteSharesOfRemovedDashboards()). Until
- * 6.0.0 / 5.3.0 getMyShares() did this as a side effect of listing; a read no longer writes.
+ * Daily clean-up of rows that point at something gone: shares whose source dashboard was removed and subscriptions whose
+ * copy was removed (both can happen while the plugin is not loaded, e.g. during an update of Matomo). Reads never write;
+ * these run here and on activation. Rows of deleted users go when Matomo deletes the user and on activation, not daily:
+ * a share may name a login that has no user yet.
  */
 class Tasks extends \Piwik\Plugin\Tasks
 {
     public function schedule()
     {
         $this->daily('deleteSharesOfRemovedDashboards');
+        $this->daily('deleteLinksOfRemovedCopies');
     }
 
     /** @return int the number of shares deleted */
     public function deleteSharesOfRemovedDashboards()
     {
         return (new SharingService())->deleteSharesOfRemovedDashboards();
+    }
+
+    /** @return int the number of subscriptions deleted */
+    public function deleteLinksOfRemovedCopies()
+    {
+        return (new SharingService())->deleteLinksOfRemovedCopies();
     }
 }

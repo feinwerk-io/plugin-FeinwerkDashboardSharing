@@ -26,7 +26,7 @@ class Controller extends \Piwik\Plugin\Controller
         $this->checkTokenInUrl();
         Piwik::checkUserIsNotAnonymous();
 
-        $idDashboard  = Common::getRequestVar('idDashboard', 1, 'int');
+        $idDashboard  = Common::getRequestVar('idDashboard', 0, 'int');
         $name         = Common::unsanitizeInputValue(Common::getRequestVar('name', '', 'string'));
         $targetLogins = Common::getRequestVar('targetLogins', '', 'string');
         $shareToAll   = Common::getRequestVar('shareToAll', 0, 'int') === 1;
@@ -141,6 +141,16 @@ class Controller extends \Piwik\Plugin\Controller
         Common::sendHeader('Cache-Control: no-store, no-cache, must-revalidate');
         Json::sendHeaderJSON();
         return json_encode(API::getInstance()->getMyLinkedDashboards());
+    }
+
+    /** What the dashboard menu marks, in one request per page: the user's synced copies and the dashboards they share. */
+    public function getMenuMarkers()
+    {
+        Piwik::checkUserIsNotAnonymous();
+        Common::sendHeader('Cache-Control: no-store, no-cache, must-revalidate');
+        Json::sendHeaderJSON();
+        $api = API::getInstance();
+        return json_encode(array('copies' => $api->getMyLinkedDashboards(), 'shared' => $api->getMySharedDashboardIds()));
     }
 
     /**

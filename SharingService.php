@@ -43,25 +43,40 @@ class SharingService
     {
         $share = $this->sharing->getShare($idShare);
         if (!$share) {
-            throw new NotFoundException('Share not found');
+            throw new NotFoundException(sprintf('Share not found: idShare %d no longer exists. Shares offered to you: FeinwerkDashboardSharing.getAvailableShares.', $idShare));
         }
 
         // Idempotent: a double-click, retry or direct request must not create a second copy of the
-        // same share — return the dashboard the subscriber already has for it.
-        $existing = $this->sharing->getLinkForShare($idShare, $subscriberLogin);
-        if ($existing) {
-            return (int) $existing['iddashboard'];
+        // same share; return the dashboard the subscriber already has for it.
+        $existing = $this->existingCopy($idShare, $subscriberLogin);
+        if ($existing !== null) {
+            return $existing;
         }
 
         $layout = $this->ownerLayout($share['owner_login'], $share['iddashboard']);
         if ($layout === false) {
-            throw new NotFoundException('Source dashboard not found');
+            throw new NotFoundException(sprintf('Shared dashboard not found: the dashboard of idShare %d no longer exists. Shares offered to you: FeinwerkDashboardSharing.getAvailableShares.', $idShare));
         }
 
         // Dashboard, overrides and link must appear together or not at all.
         $db = Db::get();
         $db->beginTransaction();
         try {
+            // Two subscribes at once wait for each other here; the second one then finds the first one's copy, and a
+            // share deleted or changed meanwhile gets no subscription it no longer offers.
+            if (!$this->sharing->lockShare($idShare)) {
+                throw new NotFoundException(sprintf('Share not found: idShare %d no longer exists. Shares offered to you: FeinwerkDashboardSharing.getAvailableShares.', $idShare));
+            }
+            // only read here: cleaning up a link whose copy is gone opens a transaction of its own (the daily task
+            // removes such a link)
+            $existing = $this->existingCopy($idShare, $subscriberLogin, false);
+            if ($existing !== null) {
+                $db->commit();
+                return $existing;
+            }
+            if (!$this->isOfferedTo($idShare, $subscriberLogin)) {
+                throw new NotFoundException(sprintf('Share not available: idShare %d is not offered to you. Shares offered to you: FeinwerkDashboardSharing.getAvailableShares.', $idShare));
+            }
             $this->storeDefaultDashboardIfNone($subscriberLogin);
 
             // Use a name that does not collide with the subscriber's existing dashboards, so a
@@ -74,22 +89,66 @@ class SharingService
                 array($share['owner_login'], $share['iddashboard'], $subscriberLogin, $newIdDashboard));
             $this->sharing->createLink($subscriberLogin, $newIdDashboard, $idShare);
             $db->commit();
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $db->rollBack();
             throw $e;
         }
+        // The copy may have the id of a dashboard of the subscriber's that was removed while the plugin was not loaded:
+        // its shares must not serve the copy. After the commit, as deleting a share opens a transaction of its own.
+        $this->forgetSharesOf($subscriberLogin, (int) $newIdDashboard);
 
         return $newIdDashboard;
     }
 
     /**
-     * Re-sync a subscriber's linked dashboard from its source (overwrites layout + overrides).
-     * @return bool true if synced; false if the dashboard is not linked or the source is gone.
+     * The id of the subscriber's copy of this share, or null. With $cleanUp, a subscription whose copy is gone (removed
+     * while the plugin was not loaded) is dropped, so subscribing again gives a new copy instead of the removed one's id.
      */
-    public function syncLink($subscriberLogin, $idDashboard)
+    private function existingCopy($idShare, $subscriberLogin, bool $cleanUp = true): ?int
     {
+        $link = $this->sharing->getLinkForShare($idShare, $subscriberLogin);
+        if (!$link) {
+            return null;
+        }
+        if (!empty($this->dashboardModel->getLayoutForUser((string) $link['subscriber_login'], (int) $link['iddashboard']))) {
+            return (int) $link['iddashboard'];
+        }
+        if ($cleanUp) {
+            $this->forgetDashboard((string) $link['subscriber_login'], (int) $link['iddashboard']);
+        }
+
+        return null;
+    }
+
+    /** Whether the share is offered to $login (to everyone, or with $login among its targets), not counting own shares. */
+    private function isOfferedTo($idShare, $login): bool
+    {
+        foreach ($this->sharing->getSharesAvailableTo($login) ?: array() as $share) {
+            if ((int) $share['idshare'] === (int) $idShare) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Re-sync a subscriber's linked dashboard from its source (overwrites layout + overrides).
+     * @param bool|null $changed set to true when the copy's layout was rewritten, false when it was already up to date
+     * @return bool true if synced; false if the dashboard is not linked, the copy or the source is gone.
+     */
+    public function syncLink($subscriberLogin, $idDashboard, &$changed = null)
+    {
+        $changed = false;
         $link = $this->sharing->getLink($subscriberLogin, $idDashboard);
         if (!$link) {
+            return false;
+        }
+        $copy = $this->sharing->getCopy($subscriberLogin, $idDashboard);
+        if (!$copy) {
+            // the copy was removed while the plugin was not loaded: its subscription goes too, or it would attach to
+            // the next dashboard that gets this id
+            $this->forgetDashboard($subscriberLogin, $idDashboard);
             return false;
         }
         $share = $this->sharing->getShare($link['idshare']);
@@ -101,15 +160,72 @@ class SharingService
             return false; // source dashboard deleted: keep the last synced copy
         }
 
-        // Sync only the content (layout + overrides); keep the subscriber's (unique) dashboard
-        // name stable so a re-sync never renames it onto a colliding name.
-        $this->dashboardModel->updateLayoutForUser($subscriberLogin, $idDashboard, $layout);
+        // An unchanged layout is not written again.
+        $changed = !isset($copy['layout']) || $copy['layout'] !== $layout;
+        if ($changed) {
+            $this->dashboardModel->updateLayoutForUser($subscriberLogin, $idDashboard, $layout);
+        }
 
         // The observer replaces the subscriber's overrides (delete, then copy from the source).
         \Piwik\Piwik::postEvent('FeinwerkDashboardSharing.copyWidgetOverrides',
             array($share['owner_login'], $share['iddashboard'], $subscriberLogin, $idDashboard));
 
         return true;
+    }
+
+    /**
+     * After the owner renamed a share: each copy that still carries the share's former name (or the numbered form
+     * uniqueName() gave it, "Team (2)") takes the new name, unless its subscriber has another dashboard of that name. A
+     * name a subscriber gave the copy is theirs and stays. One read of the subscribers, one of their dashboard names and
+     * one write of all new names (all or none).
+     */
+    public function renameCopies($idShare, $oldName, $newName): void
+    {
+        $old = mb_substr((string) $oldName, 0, self::DASHBOARD_NAME_MAX_LENGTH);
+        $wanted = mb_substr((string) $newName, 0, self::DASHBOARD_NAME_MAX_LENGTH);
+        if ($wanted === '' || $wanted === $old) {
+            return;
+        }
+        $links = $this->sharing->getSubscriberLinks($idShare) ?: array();
+        if (!$links) {
+            return;
+        }
+        // Matomo finds a user's dashboards in any case of the login ("ALICE" for alice): so does this map
+        $byLogin = array();
+        foreach ($this->sharing->dashboardNamesOfLogins(array_column($links, 'subscriber_login')) as $login => $dashboards) {
+            $key = mb_strtolower((string) $login);
+            $byLogin[$key] = (isset($byLogin[$key]) ? $byLogin[$key] : array()) + $dashboards;
+        }
+        $renames = array();
+        foreach ($links as $link) {
+            $login = (string) $link['subscriber_login'];
+            $id = (int) $link['iddashboard'];
+            $theirs = isset($byLogin[mb_strtolower($login)]) ? $byLogin[mb_strtolower($login)] : array();
+            if (!isset($theirs[$id]) || !$this->isNamedFor((string) $theirs[$id], $old)) {
+                continue; // the copy is gone, or the subscriber named it
+            }
+            foreach ($theirs as $otherId => $name) {
+                // Matomo stores the names of dashboards made through its API escaped ("R&amp;D")
+                if ((int) $otherId !== $id && \Piwik\Common::unsanitizeInputValue((string) $name) === $wanted) {
+                    continue 2;
+                }
+            }
+            $renames[] = array($login, $id, $wanted);
+        }
+        if ($renames) {
+            $this->sharing->renameDashboards($renames);
+        }
+    }
+
+    /** Whether a copy's name is $shareName, or its numbered form as uniqueName() makes it (cut, then " (n)"). */
+    private function isNamedFor(string $current, string $shareName): bool
+    {
+        if ($current === $shareName) {
+            return true;
+        }
+
+        return preg_match('/^(.*) \((\d+)\)$/su', $current, $m)
+            && $m[1] === mb_substr($shareName, 0, self::DASHBOARD_NAME_MAX_LENGTH - mb_strlen(' (' . $m[2] . ')'));
     }
 
     public function unsubscribe($subscriberLogin, $idDashboard)
@@ -130,6 +246,8 @@ class SharingService
             return;
         }
         $this->dashboardModel->deleteDashboardForUser($idDashboard, $subscriberLogin);
+        // a share of the removed copy (possible through the API) goes as well
+        $this->forgetSharesOf($subscriberLogin, $idDashboard);
     }
 
     /**
@@ -143,7 +261,13 @@ class SharingService
             $this->sharing->deleteLink($login, $idDashboard);
             \Piwik\Piwik::postEvent('FeinwerkDashboardSharing.deleteWidgetOverrides', array($login, $idDashboard));
         }
-        foreach ($this->sharing->getSharesByOwner($login) as $share) {
+        $this->forgetSharesOf($login, $idDashboard);
+    }
+
+    /** Delete $login's shares of the dashboard $idDashboard. */
+    private function forgetSharesOf($login, $idDashboard): void
+    {
+        foreach ($this->sharing->getSharesByOwner($login) ?: array() as $share) {
             if ((int) $share['iddashboard'] === (int) $idDashboard) {
                 $this->sharing->deleteShare((int) $share['idshare']);
             }
@@ -163,10 +287,10 @@ class SharingService
         // two reads instead of one per share; logins compared without case, so a doubt keeps the share. Shares first:
         // a share made between the two reads then finds its dashboard in the second one.
         $shares = $this->sharing->getAllShares();
-        $exists = array();
-        foreach ($this->sharing->getAllDashboardKeys() as $row) {
-            $exists[mb_strtolower((string) $row['login']) . '|' . (int) $row['iddashboard']] = true;
+        if (!$shares) {
+            return 0;
         }
+        $exists = $this->dashboardKeysOf(array_column($shares, 'owner_login'));
         $deleted = 0;
         foreach ($shares as $share) {
             if (!isset($exists[mb_strtolower((string) $share['owner_login']) . '|' . (int) $share['iddashboard']])) {
@@ -176,6 +300,42 @@ class SharingService
         }
 
         return $deleted;
+    }
+
+    /**
+     * Delete the subscriptions whose copy no longer exists (removed while the plugin was not loaded, or by any way that
+     * bypassed Matomo's "Remove dashboard"). Matomo reuses the highest id for the user's next dashboard, which would
+     * otherwise turn into a read-only copy and be overwritten from the share. Runs as a daily task and on activation.
+     *
+     * @return int the number of subscriptions deleted
+     */
+    public function deleteLinksOfRemovedCopies()
+    {
+        $links = $this->sharing->getAllLinks();
+        if (!$links) {
+            return 0;
+        }
+        $exists = $this->dashboardKeysOf(array_column($links, 'subscriber_login'));
+        $deleted = 0;
+        foreach ($links as $link) {
+            if (!isset($exists[mb_strtolower((string) $link['subscriber_login']) . '|' . (int) $link['iddashboard']])) {
+                $this->forgetDashboard((string) $link['subscriber_login'], (int) $link['iddashboard']);
+                $deleted++;
+            }
+        }
+
+        return $deleted;
+    }
+
+    /** @return array<string, true> "login|iddashboard" (login in lower case) of every dashboard of these users */
+    private function dashboardKeysOf(array $logins): array
+    {
+        $exists = array();
+        foreach ($this->sharing->getDashboardKeysOf($logins) as $row) {
+            $exists[mb_strtolower((string) $row['login']) . '|' . (int) $row['iddashboard']] = true;
+        }
+
+        return $exists;
     }
 
     /**

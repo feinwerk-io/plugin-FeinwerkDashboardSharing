@@ -43,7 +43,7 @@
         }
         // version 3: before any copy's handler changes it, the label for a reset; after them, the status region
         if (!run.hasAttribute('data-fwci-label')) {
-            run.setAttribute('data-fwci-label', $.trim($(run).text()));
+            run.setAttribute('data-fwci-label', String($(run).text()).trim());
         }
         window.setTimeout(function () {
             if (busy(run)) {
