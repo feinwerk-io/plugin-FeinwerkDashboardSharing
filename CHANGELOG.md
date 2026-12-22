@@ -1,5 +1,34 @@
 # Changelog
 
+## 6.4.0
+
+- Share a dashboard with all users of one website: "All users of the website ..." in the share dialog, for the website you
+  have open. Users who get access to the website later can import the dashboard as well; whoever loses the access gets no
+  more updates. API: `usersOfSite` in `shareDashboard` and `getSharePreview`, `idsite` and `site_name` in
+  `getShareOfDashboard` and `getMyShares`.
+- Administration, System, "Shared dashboards" (super users): lists what all users share, and hands a share over to another
+  user, for example before you delete its owner's account. The new owner gets the dashboard with its widget settings,
+  recipients who have a website in common with the new owner keep receiving it. API: `getAllShares`,
+  `getHandOverPreview`, `handOverShare`.
+- "Copy link for recipients" on a shared dashboard: whoever opens the link signs in to Matomo and finds the dashboard ready
+  to import. Nobody else learns anything from the link. API: `getShareForMe`.
+- "Keep as my own dashboard" next to "Unsubscribe": a synced copy stays as your own dashboard that you can edit. It then
+  no longer follows the owner's changes. API: `keepCopy`.
+- "Import dashboard" shows how many dashboards shared with you are waiting, for example "Import dashboard (1)". If nobody
+  has shared a dashboard with you yet, the import dialog says so.
+- The share dialog names the users you have selected. Enter in the user search also selects the login you typed in full
+  when other logins contain it.
+- On a phone a long user list starts with its first 20 users and "Show all users".
+- A synced copy that is no longer updated, because its owner and you have no website in common any more, now says so.
+- When you rename a share, subscribers who no longer have a website in common with you no longer see the new name.
+- When the last recipient of a share is deleted as a user, the share ends as well and its dashboard no longer reads
+  "Shared".
+- The import dialog says how many dashboards you can still subscribe to.
+- When the list of users in the share dialog cannot be loaded, the dialog says so and offers "Try again".
+- A shared dashboard whose copy you had removed while the plugin was deactivated is offered to you again.
+- The buttons in the bar at the top fit from the start, without a second row showing for a moment.
+- API: `getLinkInfo` also says whether a copy still follows the owner's changes (`active`) and, if not, why (`reason`).
+
 ## 6.3.0
 
 - When the bar at the top is short of space, "Import dashboard" and then "Share dashboard" first show a short label and

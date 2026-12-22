@@ -27,6 +27,7 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
             'Translate.getClientSideTranslationKeys' => 'getClientSideTranslationKeys',
             'Db.getTablesInstalled'                  => 'getTablesInstalled',
             'UsersManager.deleteUser'                => 'deleteUser',
+            'SitesManager.deleteSite.end'            => 'onSiteDeleted',
             'API.Dashboard.removeDashboard.end'      => 'onDashboardRemoved',
             'API.Dashboard.createNewDashboardForUser.end' => 'onDashboardCreated',
             'API.Dashboard.copyDashboardToUser.end'  => 'onDashboardCopied',
@@ -38,11 +39,13 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
     /**
      * A place in Matomo's bar at the top (website, date, segment, Manage Dashboard), after the segment selector. While a
      * dashboard of the user's own or a synced copy is shown, the script puts its buttons into it; elsewhere it stays
-     * empty (display: contents, so it takes no room).
+     * empty (display: contents, so it takes no room). After a recipient's link it also tells the script which share to
+     * open the import dialog for.
      */
     public function renderTopControlSlot(&$out)
     {
-        $out .= '<div id="fwsh-topcontrol-slot" class="fwsh-topControlSlot"></div>';
+        $idShare = LinkedShare::take();
+        $out .= '<div id="fwsh-topcontrol-slot" class="fwsh-topControlSlot"' . ($idShare > 0 ? ' data-fwsh-share="' . $idShare . '"' : '') . '></div>';
     }
 
     /**
@@ -153,7 +156,45 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         $keys[] = 'FeinwerkDashboardSharing_ShareButtonShared';
         $keys[] = 'FeinwerkDashboardSharing_ShareButtonSharedTooltip';
         $keys[] = 'FeinwerkDashboardSharing_SharedByYouBadge';
-        $keys[] = 'FeinwerkDashboardSharing_ShareSelectedTotal';
+        $keys[] = 'FeinwerkDashboardSharing_KeepCopy';
+        $keys[] = 'FeinwerkDashboardSharing_KeepCopyConfirm';
+        $keys[] = 'FeinwerkDashboardSharing_KeepCopyConfirmNotUpdated';
+        $keys[] = 'FeinwerkDashboardSharing_KeepCopyConfirmButton';
+        $keys[] = 'FeinwerkDashboardSharing_KeepCopyDone';
+        $keys[] = 'FeinwerkDashboardSharing_ShareToSite';
+        $keys[] = 'FeinwerkDashboardSharing_ShareToSiteHint';
+        $keys[] = 'FeinwerkDashboardSharing_ShareStatusSite';
+        $keys[] = 'FeinwerkDashboardSharing_ShareStatusSitePaused';
+        $keys[] = 'FeinwerkDashboardSharing_ShareToSiteLabel';
+        $keys[] = 'FeinwerkDashboardSharing_CopyNotUpdatedNoticeSite';
+        $keys[] = 'FeinwerkDashboardSharing_AdminNoShares';
+        $keys[] = 'FeinwerkDashboardSharing_AdminDashboard';
+        $keys[] = 'FeinwerkDashboardSharing_AdminOwner';
+        $keys[] = 'FeinwerkDashboardSharing_AdminRecipients';
+        $keys[] = 'FeinwerkDashboardSharing_AdminSubscribers';
+        $keys[] = 'FeinwerkDashboardSharing_AdminLabel';
+        $keys[] = 'FeinwerkDashboardSharing_HandOver';
+        $keys[] = 'FeinwerkDashboardSharing_HandOverTitle';
+        $keys[] = 'FeinwerkDashboardSharing_HandOverIntro';
+        $keys[] = 'FeinwerkDashboardSharing_HandOverTo';
+        $keys[] = 'FeinwerkDashboardSharing_HandOverEnds';
+        $keys[] = 'FeinwerkDashboardSharing_HandOverLosing';
+        $keys[] = 'FeinwerkDashboardSharing_HandOverDone';
+        $keys[] = 'FeinwerkDashboardSharing_HandOverNeedsUser';
+        $keys[] = 'FeinwerkDashboardSharing_HandOverNoUser';
+        $keys[] = 'FeinwerkDashboardSharing_HandOverIsOwner';
+        $keys[] = 'FeinwerkDashboardSharing_HandOverNeedsSiteUser';
+        $keys[] = 'FeinwerkDashboardSharing_ShareCopyLink';
+        $keys[] = 'FeinwerkDashboardSharing_ShareLinkCopied';
+        $keys[] = 'FeinwerkDashboardSharing_ShareLinkField';
+        $keys[] = 'FeinwerkDashboardSharing_LinkOwnShare';
+        $keys[] = 'FeinwerkDashboardSharing_LinkNotForYou';
+        $keys[] = 'FeinwerkDashboardSharing_ImportButtonWaiting';
+        $keys[] = 'FeinwerkDashboardSharing_ImportButtonShortWaiting';
+        $keys[] = 'FeinwerkDashboardSharing_ImportButtonWaitingTooltip';
+        $keys[] = 'FeinwerkDashboardSharing_NoSharesYet';
+        $keys[] = 'FeinwerkDashboardSharing_ShareSelectedNames';
+        $keys[] = 'FeinwerkDashboardSharing_ShareShowAllUsers';
         $keys[] = 'FeinwerkDashboardSharing_ShareEnterLoginsLink';
         $keys[] = 'FeinwerkDashboardSharing_ShareAddLogin';
         $keys[] = 'FeinwerkDashboardSharing_ImportSearch';
@@ -180,11 +221,13 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         $keys[] = 'FeinwerkDashboardSharing_NoAvailableShares';
         $keys[] = 'FeinwerkDashboardSharing_SyncedBadge';
         $keys[] = 'FeinwerkDashboardSharing_SyncedNotice';
+        $keys[] = 'FeinwerkDashboardSharing_CopyNotUpdatedNotice';
         $keys[] = 'FeinwerkDashboardSharing_ShareToAllLabel';
         $keys[] = 'FeinwerkDashboardSharing_ShareError';
         $keys[] = 'FeinwerkDashboardSharing_DefaultShareName';
         $keys[] = 'FeinwerkDashboardSharing_UnshareConfirm';
         $keys[] = 'FeinwerkDashboardSharing_UnsubscribeConfirm';
+        $keys[] = 'FeinwerkDashboardSharing_UnsubscribeConfirmNotUpdated';
         $keys[] = 'FeinwerkDashboardSharing_UnsubscribeConfirmButton';
         $keys[] = 'FeinwerkDashboardSharing_ShareNeedsTarget';
         $keys[] = 'FeinwerkDashboardSharing_ErrorDashboardGone';
@@ -228,6 +271,11 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         } catch (\Throwable $e) {
             $this->logWarning('removing subscriptions of removed copies failed: ' . $e->getMessage());
         }
+        try {
+            (new Dao\Sharing())->deleteSharesOfDeletedWebsites();
+        } catch (\Throwable $e) {
+            $this->logWarning('removing shares of deleted websites failed: ' . $e->getMessage());
+        }
     }
 
     public function uninstall()
@@ -235,6 +283,18 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         (new Dao\Sharing())->uninstall();
         // the throttles of the feedback question that 5.0.0 and 6.0.0-beta.1 had (removed again)
         Option::deleteLike(str_replace('_', '\\_', self::FEEDBACK_OPTION_PREFIX) . '%');
+    }
+
+    /** A website was deleted: the shares for its users end with it. Never breaks off the deletion; the daily task retries. */
+    public function onSiteDeleted($idSite)
+    {
+        try {
+            if ((int) $idSite > 0) {
+                (new Dao\Sharing())->deleteSharesOfDeletedWebsites((int) $idSite);
+            }
+        } catch (\Throwable $e) {
+            $this->logWarning('removing the shares of a deleted website failed: ' . $e->getMessage());
+        }
     }
 
     public function deleteUser($userLogin)

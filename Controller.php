@@ -9,11 +9,14 @@
 
 namespace Piwik\Plugins\FeinwerkDashboardSharing;
 
+use Piwik\Access;
 use Piwik\Common;
 use Piwik\Container\StaticContainer;
 use Piwik\DataTable\Renderer\Json;
 use Piwik\Nonce;
 use Piwik\Piwik;
+use Piwik\Plugin\Menu;
+use Piwik\Site;
 use Piwik\Plugin\Manager as PluginManager;
 use Piwik\Plugins\FeinwerkDashboardSharing\ConnectorInstaller\ConnectorInstaller;
 use Piwik\Url;
@@ -31,7 +34,9 @@ class Controller extends \Piwik\Plugin\Controller
         $targetLogins = Common::getRequestVar('targetLogins', '', 'string');
         $shareToAll   = Common::getRequestVar('shareToAll', 0, 'int') === 1;
 
-        $idShare = API::getInstance()->shareDashboard($idDashboard, $name, $targetLogins, $shareToAll);
+        $usersOfSite  = Common::getRequestVar('usersOfSite', 0, 'int');
+
+        $idShare = API::getInstance()->shareDashboard($idDashboard, $name, $targetLogins, $shareToAll, $usersOfSite);
 
         Json::sendHeaderJSON();
         return json_encode(array('result' => 'success', 'idShare' => $idShare));
@@ -48,13 +53,20 @@ class Controller extends \Piwik\Plugin\Controller
         return json_encode(array_merge(array('result' => 'success'), $result));
     }
 
-    /** The dialog's prefill: the share that sharing this dashboard again updates (API::getShareOfDashboard()). */
+    /**
+     * The dialog's prefill: the share that sharing this dashboard again updates (API::getShareOfDashboard()), and the
+     * website that is open (open_site: idsite and name, null without access), whose users the dialog offers.
+     */
     public function getShareOfDashboard()
     {
         Piwik::checkUserIsNotAnonymous();
         Common::sendHeader('Cache-Control: no-store, no-cache, must-revalidate');
         Json::sendHeaderJSON();
-        return json_encode(API::getInstance()->getShareOfDashboard(Common::getRequestVar('idDashboard', 0, 'int')));
+        $share = API::getInstance()->getShareOfDashboard(Common::getRequestVar('idDashboard', 0, 'int'));
+        $idSite = $this->visibleSite();
+        $share['open_site'] = $idSite ? array('idsite' => $idSite, 'name' => Common::unsanitizeInputValue(Site::getNameFor($idSite))) : null;
+
+        return json_encode($share);
     }
 
     /** Before an update: how many subscribers would stop receiving updates (API::getSharePreview()). */
@@ -66,7 +78,8 @@ class Controller extends \Piwik\Plugin\Controller
         $result = API::getInstance()->getSharePreview(
             Common::getRequestVar('idDashboard', 0, 'int'),
             Common::getRequestVar('targetLogins', '', 'string'),
-            Common::getRequestVar('shareToAll', 0, 'int') === 1
+            Common::getRequestVar('shareToAll', 0, 'int') === 1,
+            Common::getRequestVar('usersOfSite', 0, 'int')
         );
 
         Json::sendHeaderJSON();
@@ -87,6 +100,50 @@ class Controller extends \Piwik\Plugin\Controller
         return json_encode(API::getInstance()->getAvailableShares());
     }
 
+    /**
+     * The link an owner sends to the recipients. Whoever is not signed in signs in first and comes back here. It leads
+     * into Matomo, on the named website if the user may see it, else on their default one, and never looks the share up:
+     * the page asks getShareForMe() then, so the redirect says nothing about a share that is not offered to the user.
+     * The share goes to the next page in the session and not in the address: Matomo builds a page's menu links from its
+     * address, so the dialog would open again on every page after it.
+     */
+    public function openShare()
+    {
+        Piwik::checkUserIsNotAnonymous();
+        $idShare = Common::getRequestVar('idShare', 0, 'int');
+        try {
+            $params = (new Menu())->urlForDefaultUserParams($this->visibleSite());
+        } catch (\Exception $e) {
+            $params = null; // no website at all: Matomo's own page says so
+        }
+        if ($params === null) {
+            $this->redirectToIndex('CoreHome', 'index');
+
+            return '';
+        }
+        LinkedShare::remember($idShare);
+        Url::redirectToUrl('index.php?module=CoreHome&action=index&' . Url::getQueryStringFromParameters($params));
+
+        return '';
+    }
+
+    /** The request's website if the user has access to it, else 0. */
+    private function visibleSite(): int
+    {
+        $idSite = Common::getRequestVar('idSite', 0, 'int');
+
+        return in_array($idSite, array_map('intval', Access::getInstance()->getSitesIdWithAtLeastViewAccess()), true) ? $idSite : 0;
+    }
+
+    /** What the share of such a link is for the user (API::getShareForMe()). */
+    public function getShareForMe()
+    {
+        Piwik::checkUserIsNotAnonymous();
+        Common::sendHeader('Cache-Control: no-store, no-cache, must-revalidate');
+        Json::sendHeaderJSON();
+        return json_encode(API::getInstance()->getShareForMe(Common::getRequestVar('idShare', 0, 'int')));
+    }
+
     public function subscribeToShare()
     {
         $this->checkTokenInUrl();
@@ -104,6 +161,17 @@ class Controller extends \Piwik\Plugin\Controller
         Piwik::checkUserIsNotAnonymous();
 
         $result = API::getInstance()->unsubscribe(Common::getRequestVar('idDashboard', 0, 'int'));
+
+        Json::sendHeaderJSON();
+        return json_encode(array_merge(array('result' => 'success'), $result));
+    }
+
+    public function keepCopy()
+    {
+        $this->checkTokenInUrl();
+        Piwik::checkUserIsNotAnonymous();
+
+        $result = API::getInstance()->keepCopy(Common::getRequestVar('idDashboard', 0, 'int'));
 
         Json::sendHeaderJSON();
         return json_encode(array_merge(array('result' => 'success'), $result));
@@ -143,14 +211,64 @@ class Controller extends \Piwik\Plugin\Controller
         return json_encode(API::getInstance()->getMyLinkedDashboards());
     }
 
-    /** What the dashboard menu marks, in one request per page: the user's synced copies and the dashboards they share. */
+    /**
+     * What the dashboard menu and the bar at the top show, in one request per page: the user's synced copies, the
+     * dashboards they share and how many shared dashboards wait for them (the number on the Import button).
+     */
     public function getMenuMarkers()
     {
         Piwik::checkUserIsNotAnonymous();
         Common::sendHeader('Cache-Control: no-store, no-cache, must-revalidate');
         Json::sendHeaderJSON();
         $api = API::getInstance();
-        return json_encode(array('copies' => $api->getMyLinkedDashboards(), 'shared' => $api->getMySharedDashboardIds()));
+        return json_encode(array(
+            'copies'  => $api->getMyLinkedDashboards(),
+            'shared'  => $api->getMySharedDashboardIds(),
+            'waiting' => count($api->getAvailableShares()),
+        ));
+    }
+
+    /** Administration, Shared dashboards: the shares of all users, to hand one over. Super users only. */
+    public function sharedDashboards()
+    {
+        Piwik::checkUserHasSuperUserAccess();
+        $view = new View('@FeinwerkDashboardSharing/sharedDashboards');
+        // an admin page without a website, as in renderConnectorInstaller()
+        $this->setBasicVariablesView($view);
+        \Piwik\Plugin\ControllerAdmin::setBasicVariablesAdminView($view);
+        $view->language = ConnectorInstaller::pageLanguage();
+
+        return $view->render();
+    }
+
+    public function getAllShares()
+    {
+        Piwik::checkUserHasSuperUserAccess();
+        Json::sendHeaderJSON();
+        return json_encode(API::getInstance()->getAllShares());
+    }
+
+    public function getHandOverPreview()
+    {
+        Piwik::checkUserHasSuperUserAccess();
+        Json::sendHeaderJSON();
+        return json_encode(API::getInstance()->getHandOverPreview(
+            Common::getRequestVar('idShare', 0, 'int'),
+            Common::unsanitizeInputValue(Common::getRequestVar('newOwnerLogin', '', 'string'))
+        ));
+    }
+
+    public function handOverShare()
+    {
+        $this->checkTokenInUrl();
+        Piwik::checkUserHasSuperUserAccess();
+        $result = API::getInstance()->handOverShare(
+            Common::getRequestVar('idShare', 0, 'int'),
+            Common::unsanitizeInputValue(Common::getRequestVar('newOwnerLogin', '', 'string'))
+        );
+
+        Json::sendHeaderJSON();
+        return json_encode(array_merge(array('result' => 'success'), $result));
     }
 
     /**

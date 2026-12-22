@@ -10,16 +10,20 @@
 namespace Piwik\Plugins\FeinwerkDashboardSharing;
 
 use Piwik\Menu\MenuAdmin;
+use Piwik\Piwik;
 use Piwik\Plugins\FeinwerkDashboardSharing\ConnectorInstaller\ConnectorInstaller;
 
 /**
- * Admin menu only: the Feinwerk Connector installer. Dashboard Sharing itself has no admin pages; everything else
+ * Admin menu: the shared dashboards of all users (super users), and the Feinwerk Connector installer. Everything else
  * happens on the dashboard.
  */
 class Menu extends \Piwik\Plugin\Menu
 {
     public function configureAdminMenu(MenuAdmin $menu)
     {
+        if (Piwik::hasUserSuperUserAccess()) {
+            $menu->addSystemItem('FeinwerkDashboardSharing_AdminMenu', $this->urlForAction('sharedDashboards'), 17); // after Users
+        }
         $this->addConnectorInstaller($menu);
     }
 

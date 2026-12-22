@@ -1,0 +1,14 @@
+{# Administration, Shared dashboards (super users): the script fills #fwshAllShares with the shares of all users. #}
+{% extends 'admin.twig' %}
+
+{% set title %}{{ 'FeinwerkDashboardSharing_AdminMenu'|translate }}{% endset %}
+
+{% block content %}
+<div class="card fwsh-admin">
+    <div class="card-content">
+        <h2 class="card-title">{{ title }}</h2>
+        <p>{{ 'FeinwerkDashboardSharing_AdminIntro'|translate }}</p>
+        <div id="fwshAllShares"></div>
+    </div>
+</div>
+{% endblock %}
