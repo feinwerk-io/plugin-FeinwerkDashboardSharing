@@ -143,8 +143,9 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     flex-wrap: wrap;
     align-items: center;
     gap: 10px; // room for the focus ring
-    padding: 5px 0;
     font-size: 13px;
+    // a boxed question keeps Matomo's alert padding, where the alert's icon sits
+    &:not(.fwsh-confirmBoxed) { padding: 5px 0; }
 
     .fwsh-confirmText { flex: 1 1 100%; }
     .fwsh-confirmText.alert { margin: 0; font-size: 13px; }
@@ -366,6 +367,13 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 .fwsh-noMatchActions:empty { display: none; }
 .fwsh-noMatchActions { margin: 0 0 6px; font-size: 13px; }
 .fwsh-loadAlert { margin: 0; font-size: 13px; }
+// the Stop sharing question of a row in "Your other shares": the same warning box as in the status line
+.fwsh-confirm.fwsh-confirmBoxed { margin: 4px 0 8px; }
+// the icon at the first line of the question, not beside its buttons
+.fwsh-confirm.fwsh-confirmBoxed::before { align-self: flex-start; }
+// on a narrow screen Matomo puts the alert's icon above the text: in the flex question it takes a row of its own
+@media (max-width: 480px) { .fwsh-confirm.fwsh-confirmBoxed::before { flex: 0 0 100%; margin-bottom: 2px; } }
+.fwsh-loginsHelp { margin-top: 0; }
 .fwsh-selectedTotal:empty { margin: 0; } // rendered while empty: a screen reader announces the first count
 .fwsh-selectedTotal { margin: 0 0 6px; }
 .fwsh-loginsLink { display: inline-block; margin: 2px 0 8px; font-size: 13px; }
@@ -443,7 +451,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     }
 
     // the focus ring clear of the next row's line
-    + .fwsh-confirm { padding-bottom: 8px; }
+    + .fwsh-confirm:not(.fwsh-confirmBoxed) { padding-bottom: 8px; }
 }
 
 // Import list: the name on up to three lines and, below it, who shares it. Matomo pads a button 2rem on each side, a row
@@ -466,6 +474,15 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 // ones side by side where their labels fit, else a row each.
 @media (max-width: 600px) {
     .fwsh-modalBody { scroll-padding-bottom: 130px; } // the footer's buttons take two rows
+    // one scroll area on a phone: the user list has no height of its own
+    .fwsh-userList { max-height: none; overflow: visible; }
+    // so the count of the ticked users stands below the search, where Enter ticks a user; its room is kept, the rows
+    // below do not move
+    .fwsh-specific { display: flex; flex-direction: column; }
+    .fwsh-specific > * { order: 2; }
+    .fwsh-specific > .fwsh-searchWrap { order: 0; }
+    .fwsh-specific > .fwsh-searchWrap ~ .fwsh-selectedTotal { order: 1; min-height: 16px; margin: 4px 0; }
+    .fwsh-specific > .fwsh-loginsLink { align-self: flex-start; }
     // the user's other shares in two lines: the name with its recipients, then the count and Stop sharing
     .fwsh-otherShares .fwsh-shareRow { flex-wrap: wrap; row-gap: 2px; }
     .fwsh-otherShares .fwsh-shareName { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }

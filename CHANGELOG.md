@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.6.0
+
+- When the bar at the top is short of space, "Import dashboard" and then "Share dashboard" first show a short label and
+  only then their icon alone.
+- On a phone the share dialog scrolls as one: the user list no longer scrolls inside it.
+- Users who may not list users see only the field for logins in the share dialog, with a short hint below it.
+- In the user search, Enter selects the one user found. On a phone the number of selected users stands right below the
+  search.
+- The question before you stop sharing looks the same in the status line and in the list of your other shares.
+
 ## 5.5.0
 
 - A synced copy is brought up to date every time you open it, also when you switch to it from the menu, and its widgets

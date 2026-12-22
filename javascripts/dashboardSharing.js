@@ -404,7 +404,10 @@
         if (!takeBackOpenQuestion() || (opts.busy && opts.busy())) { return; }
         var $confirm = questionBox(share.subscribers > 0
             ? _pk_translate('FeinwerkDashboardSharing_UnshareConfirm', [share.name, String(share.subscribers)])
-            : _pk_translate('FeinwerkDashboardSharing_UnshareConfirmNoSubscribers', [share.name]), !opts.inside);
+            : _pk_translate('FeinwerkDashboardSharing_UnshareConfirmNoSubscribers', [share.name]), false);
+        // one look for both places: the question and its buttons in one warning box (in the status line that box is
+        // the status line itself)
+        if (!opts.inside) { $confirm.addClass('alert alert-warning fwsh-confirmBoxed'); }
         // a question about ending something is a warning, also where the box showed a success
         var tone = opts.inside ? statusTone($row) : null;
         function back() {
@@ -597,6 +600,11 @@
         return matchesSearch((share && share.name) || '', query) || matchesSearch((share && share.owner) || '', query);
     }
 
+    // Enter in the user search ticks the one user it shows; with more (or none) it does nothing.
+    function singleMatch(logins) {
+        return logins && logins.length === 1 ? String(logins[0]) : null;
+    }
+
     // A login added from the search ("Add ... as login") joins the typed logins once, in the field's own format.
     function addLogin(typed, login) {
         login = String(login || '').trim();
@@ -614,6 +622,12 @@
     // entries that do not match; a line says when nothing matches, `hideList` lets that line take the list's place (the
     // dialog keeps its height), and `onEmpty` may offer a next step below it.
     var SEARCH_FROM = 10;
+    // Where nothing matches, the line keeps the list's height so the dialog does not jump, but never more than the list
+    // has on a wide screen (its max-height in the stylesheet): on a phone the list is as long as its entries.
+    var LIST_HEIGHT = 170;
+    function emptyListHeight(height) {
+        return Math.min(height || 0, LIST_HEIGHT);
+    }
     function listSearch(o) {
         var $field = window.$('<input type="search" class="fwsh-input fwsh-listSearch" />').addClass(o.className || '')
             .attr('placeholder', o.label).attr('aria-label', o.label);
@@ -634,10 +648,12 @@
                 if (match) { shown++; }
             });
             if (o.$list[0]) { o.$list[0].scrollTop = 0; } // the first matches in view
+            // where the list has no height of its own (a phone), the dialog scrolls back to the search
+            if ($field[0] && typeof $field[0].scrollIntoView === 'function') { $field[0].scrollIntoView({ block: 'nearest' }); }
             // nothing matches: the dialog keeps its height
             if (o.hideList) {
                 o.$list.toggle(shown > 0);
-                $box.css('min-height', shown ? '' : height + 'px');
+                $box.css('min-height', shown ? '' : emptyListHeight(height) + 'px');
             } else {
                 o.$list.css('min-height', shown ? '' : height + 'px');
             }
@@ -648,6 +664,11 @@
             if (o.onFilter) { o.onFilter(active()); }
         };
         $field.on('input', apply);
+        $field.on('keydown', function (e) {
+            if ((e.key !== 'Enter' && e.keyCode !== 13) || !o.onEnter || (e.originalEvent || e).isComposing || e.keyCode === 229) { return; }
+            e.preventDefault();
+            o.onEnter(o.$list.find(o.items).filter(function () { return window.$(this).css('display') !== 'none'; }));
+        });
         var $wrap = window.$('<div class="fwsh-searchWrap"></div>')
             .append(window.$('<span class="icon-search fwsh-searchIcon" aria-hidden="true"></span>')).append($field);
         return { $wrap: $wrap, $box: $box, $field: $field, apply: apply, active: active };
@@ -857,7 +878,18 @@
                     });
                     $actions.append($add);
                 },
-                onFilter: function (on) { $userList.find('.fwsh-userGroup').toggle(!on); } // headings only for the whole list
+                onFilter: function (on) { $userList.find('.fwsh-userGroup').toggle(!on); }, // headings only for the whole list
+                // Enter ticks the one user the search shows, then the search starts again (the count says it)
+                onEnter: function ($shown) {
+                    var logins = [];
+                    $shown.each(function () { logins.push(window.$(this).find('.fwsh-userCb').val()); });
+                    var login = singleMatch(logins);
+                    if (login === null || !search.active()) { return; }
+                    var $cb = $shown.find('.fwsh-userCb');
+                    if (!$cb.prop('checked')) { $cb.prop('checked', true).trigger('change'); }
+                    search.$field.val('');
+                    search.apply();
+                }
             });
             $userList.before(search.$wrap).after(search.$box);
         }
@@ -866,9 +898,16 @@
         // logins it shows as ticks, so nothing the user typed or the share holds is lost.
         function loadUsers(first) {
             dsAjax('getShareableUsers', {}).then(function (users) {
+                var hadFocus = !!$userList[0] && typeof $userList[0].contains === 'function' && $userList[0].contains(document.activeElement);
                 $userList.empty();
                 if (!users || !users.length) {
-                    $userList.append(window.$('<div class="fwsh-hint"></div>').text(_pk_translate('FeinwerkDashboardSharing_ShareUsersAdminOnly')));
+                    // no list for this user, or an admin with nobody else to pick: the login field stands alone, with its
+                    // own label and the hint below it
+                    $userList.hide();
+                    $loginsLabel.text(_pk_translate('FeinwerkDashboardSharing_ShareLoginsLabel'));
+                    $logins.attr('aria-describedby', 'fwshLoginsHelp')
+                        .after(window.$('<div class="fwsh-hint fwsh-loginsHelp" id="fwshLoginsHelp"></div>').text(_pk_translate(window.piwik && window.piwik.userHasSomeAdminAccess ? 'FeinwerkDashboardSharing_ShareNoOtherUsers' : 'FeinwerkDashboardSharing_ShareLoginsHelp')));
+                    if (hadFocus) { focusIn($logins); } // after Try again the focus was on the list
                     if (first) { loaded(); }
                     return;
                 }
@@ -1310,39 +1349,58 @@
     // stays for screen readers (visually hidden) and leads the tooltip. Which buttons give way decides the shared
     // javascripts/fwtopbar.js (the same file in FeinwerkDashboardSegment, whose button goes first): both plugins register
     // each button there (see registerTopBar), so they also give way together when only all of them save the row.
-    function setCompact($controls, on) {
-        $controls.toggleClass('fwsh-topControl--compact', !!on);
+    // level 0: the full label; 1: the short label ("Share", "Import"); 2: the icon only. From level 1 on the tooltip
+    // leads with the full label.
+    function setCompact($controls, level) {
+        $controls.toggleClass('fwsh-topControl--compact', level === 2);
         $controls.find('a.title').each(function () {
             var $a = window.$(this);
-            $a.attr('title', on ? $a.data('fwshLabel') + '\n' + $a.data('fwshTooltip') : $a.data('fwshTooltip'));
+            var full = $a.data('fwshLabel');
+            $a.find('.fwsh-topControlText').text(level === 1 ? ($a.data('fwshShort') || full) : full);
+            $a.attr('title', level > 0 ? full + '\n' + $a.data('fwshTooltip') : $a.data('fwshTooltip'));
         });
     }
 
-    // One registration per button, between Dashboard Segment's two steps (10 and 30): Import gives way first (20), Share
-    // later (25). Share never shows only its icon while Import keeps its label: its step takes Import along, also when
-    // the fit takes back Import's own step because Share's alone saves the row.
-    var compactSteps = { import: false, share: false };
+    // What the four steps of the top-bar fit mean for the two buttons. Import gives way first (short label, then icon);
+    // Share never shows less than Import: its steps take Import along.
+    function topBarLevels(steps) {
+        steps = steps || {};
+        var share = steps.shareIcon ? 2 : (steps.shareShort ? 1 : 0);
+        var own = steps.importIcon ? 2 : (steps.importShort ? 1 : 0);
+        return { share: share, import: Math.max(own, share) };
+    }
+
+    // Two steps per button, in turn with Dashboard Segment's own (10, 30, 40): first the short labels, Import (15) before
+    // Share (17); the icons, Import (32) before Share (35), only once Segment's label is short as well (30). Share never
+    // shows less than Import: its steps take Import along, also when the fit takes back Import's own step because Share's
+    // alone saves the row.
+    var compactSteps = {};
+    function applyTopBar() {
+        var levels = topBarLevels(compactSteps);
+        var control = function (link) { return window.$(TOP_SLOT).find(link).closest('.fwsh-topControl'); };
+        setCompact(control('.fwsh-shareLink'), levels.share);
+        setCompact(control('.fwsh-availLink'), levels.import);
+    }
     function registerTopBar() {
         var fit = window.fwTopBar;
         if (!fit || typeof fit.register !== 'function') { return; }
-        compactSteps = { import: false, share: false };
-        var control = function (link) { return window.$(TOP_SLOT).find(link).closest('.fwsh-topControl'); };
-        var apply = function () {
-            setCompact(control('.fwsh-shareLink'), compactSteps.share);
-            setCompact(control('.fwsh-availLink'), compactSteps.share || compactSteps.import);
-        };
-        [['import', '.fwsh-availLink', 20], ['share', '.fwsh-shareLink', 25]].forEach(function (button) {
-            var $control = control(button[1]);
-            if (!$control.length || !$control[0]) { return; }
-            fit.register({ el: $control[0], order: button[2], set: function (on) { compactSteps[button[0]] = !!on; apply(); } });
+        compactSteps = {};
+        // one registration per step and element (the fit keeps one per element): the link for the short label, the
+        // control for the icon
+        [['importShort', '.fwsh-availLink', 15, false], ['shareShort', '.fwsh-shareLink', 17, false],
+            ['importIcon', '.fwsh-availLink', 32, true], ['shareIcon', '.fwsh-shareLink', 35, true]].forEach(function (step) {
+            var $link = window.$(TOP_SLOT).find(step[1]);
+            var $el = step[3] ? $link.closest('.fwsh-topControl') : $link;
+            if (!$el.length || !$el[0]) { return; }
+            fit.register({ el: $el[0], order: step[2], set: function (on) { compactSteps[step[0]] = !!on; applyTopBar(); } });
         });
     }
 
     // Share's label and tooltip: on a shared dashboard it reads "Shared", so the state shows without opening the dialog.
     function shareButtonTexts(shared) {
         return shared
-            ? { label: _pk_translate('FeinwerkDashboardSharing_ShareButtonShared'), tooltip: _pk_translate('FeinwerkDashboardSharing_ShareButtonSharedTooltip') }
-            : { label: _pk_translate('FeinwerkDashboardSharing_ShareButton'), tooltip: _pk_translate('FeinwerkDashboardSharing_ShareButtonTooltip') };
+            ? { label: _pk_translate('FeinwerkDashboardSharing_ShareButtonShared'), short: _pk_translate('FeinwerkDashboardSharing_ShareButtonShared'), tooltip: _pk_translate('FeinwerkDashboardSharing_ShareButtonSharedTooltip') }
+            : { label: _pk_translate('FeinwerkDashboardSharing_ShareButton'), short: _pk_translate('FeinwerkDashboardSharing_ShareSubmit'), tooltip: _pk_translate('FeinwerkDashboardSharing_ShareButtonTooltip') };
     }
 
     function labelShareButton() {
@@ -1350,10 +1408,8 @@
         if (!$link.length) { return; }
         var id = currentDashboardId();
         var texts = shareButtonTexts(id !== null && Object.prototype.hasOwnProperty.call(FeinwerkDashboardSharing.sharedDashboards, id));
-        $link.data('fwshLabel', texts.label).data('fwshTooltip', texts.tooltip);
-        $link.find('.fwsh-topControlText').text(texts.label);
-        var compact = $link.closest('.fwsh-topControl').hasClass('fwsh-topControl--compact');
-        $link.attr('title', compact ? texts.label + '\n' + texts.tooltip : texts.tooltip);
+        $link.data('fwshLabel', texts.label).data('fwshShort', texts.short).data('fwshTooltip', texts.tooltip);
+        setCompact($link.closest('.fwsh-topControl'), topBarLevels(compactSteps).share);
     }
 
     // The share and import buttons, while a dashboard of the user's own or a synced copy is open. This plugin owns them, so they work with
@@ -1380,6 +1436,8 @@
             }
             $slot.append(makeTopControl('fwsh-availLink', 'icon-download', _pk_translate('FeinwerkDashboardSharing_ImportButton'),
                 _pk_translate('FeinwerkDashboardSharing_ImportButtonTooltip'), openAvailablePanel));
+            $slot.find('.fwsh-availLink').data('fwshShort', _pk_translate('FeinwerkDashboardSharing_ImportButtonShort'));
+            compactSteps = {};
             labelShareButton();
             registerTopBar();
             return;
@@ -1676,6 +1734,9 @@
     FeinwerkDashboardSharing.addLogin = addLogin;
     FeinwerkDashboardSharing.foldLogins = foldLogins;
     FeinwerkDashboardSharing.markerKind = markerKind;
+    FeinwerkDashboardSharing.topBarLevels = topBarLevels;
+    FeinwerkDashboardSharing.singleMatch = singleMatch;
+    FeinwerkDashboardSharing.emptyListHeight = emptyListHeight;
     FeinwerkDashboardSharing.followShares = followShares;
     FeinwerkDashboardSharing.formKey = formKey;
     FeinwerkDashboardSharing.matchesSearch = matchesSearch;
