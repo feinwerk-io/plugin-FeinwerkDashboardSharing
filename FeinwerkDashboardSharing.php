@@ -158,6 +158,10 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         $keys[] = 'FeinwerkDashboardSharing_ShareAddLogin';
         $keys[] = 'FeinwerkDashboardSharing_ImportSearch';
         $keys[] = 'FeinwerkDashboardSharing_ImportNoMatch';
+        $keys[] = 'FeinwerkDashboardSharing_ImportButtonShort';
+        $keys[] = 'FeinwerkDashboardSharing_ShareLoginsLabel';
+        $keys[] = 'FeinwerkDashboardSharing_ShareLoginsHelp';
+        $keys[] = 'FeinwerkDashboardSharing_ShareNoOtherUsers';
         $keys[] = 'FeinwerkDashboardSharing_UpdateShareSubmit';
         $keys[] = 'FeinwerkDashboardSharing_ShareSaved';
         $keys[] = 'FeinwerkDashboardSharing_ShareUpdated';
@@ -166,7 +170,6 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         $keys[] = 'FeinwerkDashboardSharing_ShareToAll';
         $keys[] = 'FeinwerkDashboardSharing_ShareSpecificUsers';
         $keys[] = 'FeinwerkDashboardSharing_ShareEnterLogins';
-        $keys[] = 'FeinwerkDashboardSharing_ShareUsersAdminOnly';
         $keys[] = 'FeinwerkDashboardSharing_ShareSubmit';
         $keys[] = 'FeinwerkDashboardSharing_Cancel';
         $keys[] = 'FeinwerkDashboardSharing_Close';
