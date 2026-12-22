@@ -1,10 +1,10 @@
 __Who can share a dashboard?__
 
-Every signed-in Matomo user can share their own dashboards. Click *Share dashboard* in the bar at the top, next to the date and segment selection. *Specific users* is preselected: users with admin access tick them in a list with a search field, everyone else enters their logins. *All users who can see one of your websites* offers it to everyone who could see it.
+Every signed-in Matomo user can share their own dashboards. Click *Share dashboard* in the bar at the top, next to the date and segment selection. *Specific users* is preselected: users with admin access tick them in a list with a search field, everyone else enters their logins. *All users who can see one of your websites* offers it to everyone who could see it, and *All users of the website ...* to everyone with access to the website you have open, also to users who get this access later.
 
 __Who sees a shared dashboard?__
 
-Only users who can see at least one of your websites, whether you share it with all users or with a list of logins. Super users see every share. If you and a subscriber no longer have a website in common, the copy keeps its last version and is no longer synchronised.
+Only users who can see at least one of your websites, whether you share it with all users or with a list of logins. If you share it with the users of one website, only users with access to exactly this website see it. Super users see every share. If you and a subscriber no longer have a website in common, the copy keeps its last version and is no longer synchronised.
 
 __What do recipients get?__
 
@@ -21,6 +21,10 @@ Yes. Open the dashboard and click *Share dashboard*: the dialog shows whether an
 __What happens when I stop sharing or remove the original?__
 
 Subscribers keep the last version they received, but it is no longer synchronised. After *Stop sharing* the copy becomes an ordinary dashboard of the subscriber. If you remove the original with Matomo's *Remove dashboard*, its shares end as well.
+
+__What happens to shared dashboards when a user is deleted?__
+
+Their shares end, and the copies of the subscribers are no longer updated. To avoid that, a super user hands the dashboards over to another user first: *Administration > System > Shared dashboards* lists all shares, *Hand over* moves one to its new owner.
 
 __Does it work with per-widget segments?__
 

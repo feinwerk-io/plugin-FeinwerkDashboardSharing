@@ -12,6 +12,7 @@ namespace Piwik\Plugins\FeinwerkDashboardSharing;
 use Piwik\Db;
 use Piwik\Plugins\Dashboard\Model as DashboardModel;
 use Piwik\Plugins\FeinwerkDashboardSharing\Dao\Sharing;
+use Piwik\Plugins\FeinwerkDashboardSharing\Exception\InvalidRequestException;
 use Piwik\Plugins\FeinwerkDashboardSharing\Exception\NotFoundException;
 
 /**
@@ -28,18 +29,22 @@ class SharingService
     private $sharing;
     /** @var DashboardModel */
     private $dashboardModel;
+    /** @var ShareAccess|null */
+    private $shareAccess;
 
-    public function __construct(?Sharing $sharing = null, ?DashboardModel $dashboardModel = null)
+    public function __construct(?Sharing $sharing = null, ?DashboardModel $dashboardModel = null, ?ShareAccess $shareAccess = null)
     {
+        $this->shareAccess = $shareAccess;
         $this->sharing = $sharing ?: new Sharing();
         $this->dashboardModel = $dashboardModel ?: new DashboardModel();
     }
 
     /**
      * Create a linked (auto-synced) dashboard for $subscriberLogin from a share.
+     * @param int[]|null $idSites the websites the subscriber has access to (ShareAccess::mySites())
      * @return int the new dashboard id
      */
-    public function subscribe($idShare, $subscriberLogin)
+    public function subscribe($idShare, $subscriberLogin, ?array $idSites = array())
     {
         $share = $this->sharing->getShare($idShare);
         if (!$share) {
@@ -74,7 +79,7 @@ class SharingService
                 $db->commit();
                 return $existing;
             }
-            if (!$this->isOfferedTo($idShare, $subscriberLogin)) {
+            if (!$this->isOfferedTo($idShare, $subscriberLogin, $idSites)) {
                 throw new NotFoundException(sprintf('Share not available: idShare %d is not offered to you. Shares offered to you: FeinwerkDashboardSharing.getAvailableShares.', $idShare));
             }
             $this->storeDefaultDashboardIfNone($subscriberLogin);
@@ -120,10 +125,10 @@ class SharingService
         return null;
     }
 
-    /** Whether the share is offered to $login (to everyone, or with $login among its targets), not counting own shares. */
-    private function isOfferedTo($idShare, $login): bool
+    /** Whether the share is offered to $login (Sharing::getSharesAvailableTo()), not counting own shares. */
+    private function isOfferedTo($idShare, $login, ?array $idSites): bool
     {
-        foreach ($this->sharing->getSharesAvailableTo($login) ?: array() as $share) {
+        foreach ($this->sharing->getSharesAvailableTo($login, $idSites) ?: array() as $share) {
             if ((int) $share['idshare'] === (int) $idShare) {
                 return true;
             }
@@ -176,10 +181,14 @@ class SharingService
     /**
      * After the owner renamed a share: each copy that still carries the share's former name (or the numbered form
      * uniqueName() gave it, "Team (2)") takes the new name, unless its subscriber has another dashboard of that name. A
-     * name a subscriber gave the copy is theirs and stays. One read of the subscribers, one of their dashboard names and
-     * one write of all new names (all or none).
+     * name a subscriber gave the copy is theirs and stays. A subscriber who may no longer see the owner's shares (no
+     * website in common, ShareAccess) keeps the former name, as their copy keeps its last state: the new name is not
+     * theirs to know. One read each of the subscribers, their access and their dashboard names, and one write of all new
+     * names (all or none).
+     *
+     * @param int $idSite the website whose users the share is for, 0: any other share
      */
-    public function renameCopies($idShare, $oldName, $newName): void
+    public function renameCopies($idShare, $oldName, $newName, string $ownerLogin, int $idSite = 0): void
     {
         $old = mb_substr((string) $oldName, 0, self::DASHBOARD_NAME_MAX_LENGTH);
         $wanted = mb_substr((string) $newName, 0, self::DASHBOARD_NAME_MAX_LENGTH);
@@ -187,6 +196,14 @@ class SharingService
             return;
         }
         $links = $this->sharing->getSubscriberLinks($idShare) ?: array();
+        if (!$links) {
+            return;
+        }
+        $access = $this->shareAccess ?: new ShareAccess(null, $this->sharing);
+        $maySee = array_flip($access->loginsWhoMaySee($ownerLogin, array_map('strval', array_column($links, 'subscriber_login')), $idSite));
+        $links = array_filter($links, static function ($link) use ($maySee) {
+            return isset($maySee[(string) $link['subscriber_login']]);
+        });
         if (!$links) {
             return;
         }
@@ -264,12 +281,110 @@ class SharingService
         $this->forgetSharesOf($login, $idDashboard);
     }
 
+    /**
+     * Give a share to another user: they get the shared dashboard with its widget settings, or go on with the copy they
+     * already have, and the share keeps its recipients and subscribers. The former owner keeps their dashboard, which is
+     * not shared any more.
+     *
+     * @param string $newOwner an existing user, as Matomo stores the login, who may own the share (API::handOverOf())
+     * @return array{idshare:int|null, iddashboard:int} idshare: null when the new owner was the only recipient (the share
+     *         has ended); iddashboard: the new owner's dashboard
+     */
+    public function handOver(int $idShare, string $newOwner): array
+    {
+        // before the new dashboard: it may get the id of a removed one, and what is left of that would attach to it
+        $this->forgetRemovedDashboardsOf($newOwner);
+
+        // dashboard, widget settings and share move together or not at all
+        /** @var \Piwik\Db\AdapterInterface&\Zend_Db_Adapter_Abstract $db */
+        $db = Db::get();
+        $db->beginTransaction();
+        try {
+            $share = $this->sharing->lockShare($idShare) ? $this->sharing->getShare($idShare) : false;
+            if ($share) {
+                $this->checkMayOwn($share, $newOwner); // owner and website as they are now
+            }
+            $layout = $share ? $this->ownerLayout($share['owner_login'], $share['iddashboard']) : false;
+            if ($layout === false) {
+                throw new NotFoundException(sprintf('Share not found: idShare %d no longer exists. All shares: FeinwerkDashboardSharing.getAllShares.', $idShare));
+            }
+            $link = $this->sharing->getLinkForShare($idShare, $newOwner);
+            if ($link) {
+                $idDashboard = (int) $link['iddashboard'];
+                $this->dashboardModel->updateLayoutForUser($newOwner, $idDashboard, $layout);
+                $this->sharing->deleteLink($newOwner, $idDashboard);
+            } else {
+                $this->storeDefaultDashboardIfNone($newOwner);
+                $idDashboard = (int) $this->dashboardModel->createNewDashboardForUser($newOwner, $this->uniqueName($newOwner, $share['name']), $layout);
+            }
+            \Piwik\Piwik::postEvent('FeinwerkDashboardSharing.copyWidgetOverrides',
+                array($share['owner_login'], $share['iddashboard'], $newOwner, $idDashboard));
+            $ends = $this->endsWith($share, $newOwner);
+            $this->sharing->moveShare($idShare, $newOwner, $idDashboard);
+            $this->sharing->removeTarget($idShare, $newOwner);
+            $db->commit();
+        } catch (\Throwable $e) {
+            $db->rollBack();
+            throw $e;
+        }
+        if ($ends) {
+            $ends = $this->sharing->deleteShare($idShare, true); // opens a transaction of its own
+        }
+
+        return array('idshare' => $ends ? null : $idShare, 'iddashboard' => $idDashboard);
+    }
+
+    /**
+     * Whether this user may own the share: not its owner already, and with access to the website whose users it is for.
+     *
+     * @param array<string,mixed> $share a share row
+     * @param string $newOwner an existing user, as Matomo stores the login
+     */
+    public function checkMayOwn(array $share, string $newOwner): void
+    {
+        $owner = (string) $share['owner_login'];
+        if (LoginMatch::isSame($owner, $newOwner) || $this->sharing->loginOf($owner) === $newOwner) {
+            throw new InvalidRequestException(sprintf('newOwnerLogin: "%s" owns this share already. Name another user.', $newOwner));
+        }
+        $idSite = Sharing::siteOf($share);
+        if ($idSite > 0 && !$this->sharing->loginsWithAnySite(array($newOwner), array($idSite))) {
+            throw new InvalidRequestException(sprintf('newOwnerLogin: "%s" has no access to the website %d whose users this dashboard is shared with. Give them access first or name another user.', $newOwner, $idSite));
+        }
+    }
+
+    /**
+     * Whether a share has nobody left to receive it once $newOwner owns it: they are the only one in its list.
+     *
+     * @param array<string,mixed> $share a share row
+     */
+    public function endsWith(array $share, string $newOwner): bool
+    {
+        return !(int) $share['share_to_all'] && Sharing::siteOf($share) === 0
+            && !$this->sharing->targetsBesides((int) $share['idshare'], $newOwner);
+    }
+
+    /** Drop the subscriptions and shares left of dashboards of this user that were removed while the plugin was not loaded. */
+    private function forgetRemovedDashboardsOf(string $login): void
+    {
+        // the dashboards last: a dashboard shared or imported between the reads then finds itself among them
+        $ids = array_map('intval', array_column($this->sharing->getSharesByOwner($login) ?: array(), 'iddashboard'));
+        foreach ($this->sharing->getCopiesOf($login) as $copies) {
+            $ids = array_merge($ids, $copies);
+        }
+        $exists = $ids ? $this->dashboardKeysOf(array($login)) : array();
+        foreach (array_unique($ids) as $idDashboard) {
+            if (!isset($exists[mb_strtolower($login) . '|' . $idDashboard])) {
+                $this->forgetDashboard($login, $idDashboard);
+            }
+        }
+    }
+
     /** Delete $login's shares of the dashboard $idDashboard. */
     private function forgetSharesOf($login, $idDashboard): void
     {
         foreach ($this->sharing->getSharesByOwner($login) ?: array() as $share) {
             if ((int) $share['iddashboard'] === (int) $idDashboard) {
-                $this->sharing->deleteShare((int) $share['idshare']);
+                $this->sharing->deleteShareAsRead($share);
             }
         }
     }
@@ -294,8 +409,7 @@ class SharingService
         $deleted = 0;
         foreach ($shares as $share) {
             if (!isset($exists[mb_strtolower((string) $share['owner_login']) . '|' . (int) $share['iddashboard']])) {
-                $this->sharing->deleteShare((int) $share['idshare']);
-                $deleted++;
+                $deleted += (int) $this->sharing->deleteShareAsRead($share);
             }
         }
 

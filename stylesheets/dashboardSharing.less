@@ -55,6 +55,9 @@
     .fwsh-topControlText { white-space: nowrap; }
 
     // compact (the bar would otherwise take an extra row): only the icon; the label stays for screen readers
+    // the number of waiting dashboards beside the icon, where the label that names it has no room
+    .fwsh-topControlCount { display: none; }
+    &.fwsh-topControl--compact .fwsh-topControlCount:not(:empty) { display: inline; margin-left: 4px; font-weight: bold; }
     &.fwsh-topControl--compact .fwsh-topControlText {
         position: absolute;
         width: 1px;
@@ -121,6 +124,8 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     font-size: 13px;
 
     .fwsh-linkedDone:not(:empty) { font-weight: bold; }
+    // side by side, or below each other from the same left edge
+    .fwsh-linkedActions { display: inline-flex; flex-wrap: wrap; gap: 0 12px; }
 
     // the notice's own text colour, underlined
     .fwsh-linkButton {
@@ -367,6 +372,26 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 .fwsh-noMatchActions:empty { display: none; }
 .fwsh-noMatchActions { margin: 0 0 6px; font-size: 13px; }
 .fwsh-loadAlert { margin: 0; font-size: 13px; }
+// Administration, Shared dashboards: Matomo's own table; on a phone each share is a block of its own
+.fwsh-admin {
+    .fwsh-adminTable { width: 100%; }
+    .fwsh-adminRow td { overflow-wrap: anywhere; vertical-align: middle !important; } // over Matomo's own important
+    .fwsh-adminRow .fwsh-adminAction { overflow-wrap: normal; white-space: nowrap; text-align: right; }
+    .fwsh-searchWrap { max-width: 420px; margin-bottom: 10px; }
+
+    // Matomo's table styles are important ones (padding of the first cell, a line below every cell), so these are too
+    @media (max-width: 768px) {
+        .fwsh-adminTable thead { display: none; }
+        .fwsh-adminRow td { display: block; padding: 3px 12px !important; border: 0 !important; }
+        .fwsh-adminRow td[data-title]:not(:first-child)::before { content: attr(data-title) " "; color: ~"var(--theme-color-text-light, #555)"; }
+        .fwsh-adminRow td:first-child { padding: 12px 12px 3px !important; font-weight: bold; }
+        .fwsh-adminRow .fwsh-adminAction { padding-bottom: 12px !important; border-bottom: 1px solid ~"var(--theme-color-border-alternative, #ccc)" !important; text-align: left; }
+    }
+}
+.fwsh-siteHint { margin: 0 0 4px 35px; }
+.fwsh-linkNote { margin: 0 0 10px; font-size: 13px; }
+.fwsh-linkField { margin-top: 12px; }
+.fwsh-statusLine .fwsh-copyLink { margin-right: 8px; color: inherit; } // the notice's own text colour: enough contrast on it
 // the Stop sharing question of a row in "Your other shares": the same warning box as in the status line
 .fwsh-confirm.fwsh-confirmBoxed { margin: 4px 0 8px; }
 // the icon at the first line of the question, not beside its buttons
@@ -377,6 +402,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 .fwsh-selectedTotal:empty { margin: 0; } // rendered while empty: a screen reader announces the first count
 .fwsh-selectedTotal { margin: 0 0 6px; }
 .fwsh-loginsLink { display: inline-block; margin: 2px 0 8px; font-size: 13px; }
+.fwsh-showAll { margin: 0 0 8px; font-size: 13px; }
 // the import panel's search sits above its rows
 .fwsh-availList > .fwsh-searchWrap { margin-bottom: 6px; }
 
@@ -390,7 +416,8 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     color: ~"var(--theme-color-text-light, #555)";
     pointer-events: none;
 }
-.fwsh-modal .fwsh-searchWrap input.fwsh-listSearch {
+.fwsh-modal .fwsh-searchWrap input.fwsh-listSearch,
+.fwsh-admin .fwsh-searchWrap input.fwsh-listSearch {
     margin-bottom: 0;
     padding-left: 24px;
     box-sizing: border-box; // the placeholder keeps Matomo's own colour, as in its own search fields
@@ -482,6 +509,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     .fwsh-specific > * { order: 2; }
     .fwsh-specific > .fwsh-searchWrap { order: 0; }
     .fwsh-specific > .fwsh-searchWrap ~ .fwsh-selectedTotal { order: 1; min-height: 16px; margin: 4px 0; }
+    .fwsh-specific > .fwsh-showAll,
     .fwsh-specific > .fwsh-loginsLink { align-self: flex-start; }
     // the user's other shares in two lines: the name with its recipients, then the count and Stop sharing
     .fwsh-otherShares .fwsh-shareRow { flex-wrap: wrap; row-gap: 2px; }
