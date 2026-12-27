@@ -142,6 +142,7 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         $keys[] = 'FeinwerkDashboardSharing_ShareStatusAll';
         $keys[] = 'FeinwerkDashboardSharing_OtherShares';
         $keys[] = 'FeinwerkDashboardSharing_ShareStopped';
+        $keys[] = 'FeinwerkDashboardSharing_ShareStoppedNone';
         $keys[] = 'FeinwerkDashboardSharing_ShareAlreadyShared';
         $keys[] = 'FeinwerkDashboardSharing_ShareSearchUsers';
         $keys[] = 'FeinwerkDashboardSharing_ShareNoUsersFound';
@@ -185,10 +186,13 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         $keys[] = 'FeinwerkDashboardSharing_HandOverIsOwner';
         $keys[] = 'FeinwerkDashboardSharing_HandOverNeedsSiteUser';
         $keys[] = 'FeinwerkDashboardSharing_ShareCopyLink';
+        $keys[] = 'FeinwerkDashboardSharing_ShareChange';
         $keys[] = 'FeinwerkDashboardSharing_ShareLinkCopied';
         $keys[] = 'FeinwerkDashboardSharing_ShareLinkField';
         $keys[] = 'FeinwerkDashboardSharing_LinkOwnShare';
         $keys[] = 'FeinwerkDashboardSharing_LinkNotForYou';
+        $keys[] = 'FeinwerkDashboardSharing_LinkTitle';
+        $keys[] = 'FeinwerkDashboardSharing_LinkCopyHint';
         $keys[] = 'FeinwerkDashboardSharing_ImportButtonWaiting';
         $keys[] = 'FeinwerkDashboardSharing_ImportButtonShortWaiting';
         $keys[] = 'FeinwerkDashboardSharing_ImportButtonWaitingTooltip';

@@ -16,6 +16,7 @@ use Piwik\Container\StaticContainer;
 use Piwik\Db;
 use Piwik\Exception\FailedCopyException;
 use Piwik\Filesystem;
+use Piwik\Option;
 use Piwik\Piwik;
 use Piwik\Plugin\Dependency;
 use Piwik\Plugin\Manager as PluginManager;
@@ -37,7 +38,7 @@ final class ConnectorInstaller
 {
     /** how long a click waits for another installation, in seconds (tests shorten it) */
     public static int $waitSeconds = 20;
-    /** the config file claimTurn() looks at, Matomo's own by default (tests name another one) */
+    /** the config file activatedInFile() looks at, Matomo's own by default (tests name another one) */
     public static ?string $configFile = null;
 
     public const CONNECTOR = 'FeinwerkMarketplaceConnector';
@@ -54,13 +55,18 @@ final class ConnectorInstaller
     public const ADMIN_HOME_URL = 'index.php?module=CoreAdminHome&action=home';
     /** activation where plugin administration is switched off (an identifier admins type, not a translation) */
     public const CONSOLE_COMMAND = './console plugin:activate FeinwerkMarketplaceConnector';
-    /** one entry across all Feinwerk plugins: the first that builds the menu claims it */
+    /** one entry across all Feinwerk plugins: claim() */
     public const CLAIM = 'fwconnector.installer.claimed';
+    /** one more with every change of this page: the entry leads to the newest page of the active plugins */
+    public const VERSION = 1;
     /** environment() once per request (the menu hook runs on every admin page) */
     public const ENV_CACHE = 'fwconnector.installer.env.FeinwerkDashboardSharing';
 
     /** one installation at a time, whichever Feinwerk plugin's page started it; lockName() adds a hash of the Matomo */
     private const LOCK = 'fwconnector.installer.';
+
+    /** option: start, number of files and bytes of the installation that copies now, or that died while it did */
+    private const COPYING = 'fwconnector.installer.copying';
 
     /** claimTurn(): this click goes on */
     public const FREE = 'free';
@@ -85,7 +91,7 @@ final class ConnectorInstaller
      * - php: PHP below the connector's floor;
      * - activate: its files are there (also a link or a git checkout) and fit this Matomo and PHP, plugin
      *   administration allowed (files that do not fit count as missing: the install below updates them, as Matomo's
-     *   own plugin list offers no Activate for them either);
+     *   own plugin list offers no Activate for them either; so do the files of an installation that did not end);
      * - console: such files are there, plugin administration switched off (activate on the command line);
      * - install: Matomo would offer its own one-click install (plugin administration, Marketplace, internet features,
      *   automatic updates possible: the same rule as the Install button of Matomo's Marketplace);
@@ -93,7 +99,7 @@ final class ConnectorInstaller
      *   files do not fit, because an installation would empty it.
      *
      * @param array{superUser: bool, enabled: bool, active: bool, present: bool, wordpress: bool, phpOk: bool,
-     *              pluginsAdmin: bool, marketplace: bool, internet: bool, autoUpdate: bool, checkout?: bool} $env
+     *              pluginsAdmin: bool, marketplace: bool, internet: bool, autoUpdate: bool, checkout?: bool, unfinished?: bool} $env
      */
     public static function decide(array $env): string
     {
@@ -131,14 +137,14 @@ final class ConnectorInstaller
     }
 
     /**
-     * Whether the connector's files are there and fit this Matomo and PHP (its plugin.json requirements); only then
-     * can it simply be activated. Pure.
+     * Whether the connector's files are there, all of them, and fit this Matomo and PHP (its plugin.json requirements); only
+     * then can it simply be activated. Pure.
      *
      * @param array<string, bool> $env
      */
     public static function usableFiles(array $env): bool
     {
-        return $env['present'] && ($env['compatible'] ?? true);
+        return $env['present'] && ($env['compatible'] ?? true) && !($env['unfinished'] ?? false);
     }
 
     /**
@@ -156,9 +162,161 @@ final class ConnectorInstaller
         return is_link($folder) || file_exists($folder . '/.git');
     }
 
+    /** Where Matomo's installer puts the connector: it empties this folder first. */
+    private static function targetFolder(): string
+    {
+        return (empty($GLOBALS['MATOMO_PLUGIN_COPY_DIR']) ? PluginManager::getPluginsDirectory() : $GLOBALS['MATOMO_PLUGIN_COPY_DIR'])
+            . self::CONNECTOR;
+    }
+
     /**
-     * Matomo's installer with a client of its Marketplace that stops when a download brought no file: not every Matomo version
-     * checks that itself.
+     * Installs the connector with Matomo's installer. It counts as installed only with all its files: when the disk is full,
+     * Matomo can unpack files that are cut off, without an error. An option holds what has to be there from the moment before
+     * Matomo empties the folder until the end, so also after a request that died (unfinished()).
+     *
+     * @param object|null $client default: Matomo's own client of its Marketplace
+     */
+    public static function install(?object $client = null): void
+    {
+        $before = (string) Option::get(self::COPYING);
+        $folder = self::targetFolder();
+        $there = [@filemtime($folder), self::measure($folder)];
+        try {
+            self::pluginInstaller($client)->installOrUpdatePluginFromMarketplace(self::CONNECTOR);
+            clearstatcache();
+            [, $files, $bytes] = self::copying();
+            if ($files > 0 && self::measure($folder) !== [$files, $bytes]) {
+                throw new FailedCopyException(Piwik::translate('General_ExceptionFileIntegrity', self::CONNECTOR));
+            }
+        } catch (FailedCopyException $e) {
+            // half a connector may be there: the option stays until removeLeftovers() has removed it
+            throw $e;
+        } catch (\Throwable $e) {
+            clearstatcache();
+            if ([@filemtime($folder), self::measure($folder)] === $there) {
+                // stopped before Matomo copied anything: the files are what they were
+                self::note($before);
+            }
+            // else Matomo has copied and stumbled afterwards, over a cache for example: the option tells whether all files are there
+            throw $e;
+        }
+        self::note('');
+    }
+
+    /** Never throws: without the note the files decide. */
+    private static function note(string $copying): void
+    {
+        try {
+            if ($copying === '') {
+                Option::delete(self::COPYING);
+            } else {
+                Option::set(self::COPYING, $copying);
+            }
+        } catch (\Throwable $e) {
+            // no connection to the database any more
+        }
+    }
+
+    /** @return array{int, int, int} start (0: none), number of files, bytes */
+    private static function copying(): array
+    {
+        $values = array_map('intval', explode(' ', (string) Option::get(self::COPYING)));
+
+        return [$values[0], $values[1] ?? 0, $values[2] ?? 0];
+    }
+
+    /**
+     * What a ZIP holds of the connector, as measure() counts it in a folder.
+     *
+     * @return array{int, int}
+     */
+    private static function measureZip(string $zip): array
+    {
+        $files = $bytes = 0;
+        foreach ((new \PclZip($zip))->listContent() ?: [] as $entry) {
+            if (empty($entry['folder']) && strpos((string) $entry['stored_filename'], self::CONNECTOR . '/') === 0) {
+                $files++;
+                $bytes += (int) $entry['size'];
+            }
+        }
+
+        return [$files, $bytes];
+    }
+
+    /** @return array{int, int} the number of files in a folder and below, and their bytes */
+    private static function measure(string $folder): array
+    {
+        $files = $bytes = 0;
+        foreach (self::entries($folder) as $entry) {
+            $path = $folder . '/' . $entry;
+            if (is_dir($path) && !is_link($path)) {
+                [$more, $size] = self::measure($path);
+                $files += $more;
+                $bytes += $size;
+            } else {
+                $files++;
+                $bytes += (int) @filesize($path);
+            }
+        }
+
+        return [$files, $bytes];
+    }
+
+    /** @return string[] what a folder holds (opendir() as in Matomo's own installer: some servers switch scandir() off) */
+    private static function entries(string $folder): array
+    {
+        $entries = [];
+        $handle = is_dir($folder) ? @opendir($folder) : false;
+        while ($handle && ($entry = readdir($handle)) !== false) {
+            if ($entry !== '.' && $entry !== '..') {
+                $entries[] = $entry;
+            }
+        }
+        if ($handle) {
+            closedir($handle);
+        }
+
+        return $entries;
+    }
+
+    /**
+     * Whether the connector's files belong to an installation that still copies or that died while it did (time limit, memory).
+     * Activated, half a connector can stop every page of Matomo. This page's installation has noted what has to be there; one of Matomo's
+     * own Marketplace leaves the unpacked files it copies from, in a folder of its own that it deletes at the end. Files that
+     * are more than ten minutes younger have been put there since then. Compared with the note only the very same files count
+     * as complete. Unpacked files can be a part themselves, when the request died while Matomo unpacked: after ten minutes
+     * the connector is complete unless it has less than they have.
+     *
+     * @param string|null $downloads default: Matomo's folder for unpacked plugins
+     */
+    public static function unfinished(string $folder, ?string $downloads = null): bool
+    {
+        [$begun, $files, $bytes] = self::copying();
+        $copied = max((int) @filemtime($folder), (int) @filemtime($folder . '/plugin.json'));
+        $recent = time() - 600;
+        $there = null;
+        if ($begun > 0 && $copied <= $begun + 600) {
+            $there = self::measure($folder);
+            if ($there !== [$files, $bytes]) {
+                return true;
+            }
+        }
+        foreach (self::unpackedAt($downloads) as $source => $time) {
+            if ($time > $recent || abs($copied - $time) <= 600) {
+                $there = $there ?? self::measure($folder);
+                $unpacked = self::measure($source);
+                // while it may still run, the files can also be the ones it is about to delete
+                if ($time > $recent ? $there !== $unpacked : $there[0] < $unpacked[0] || $there[1] < $unpacked[1]) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Matomo's installer with a client of its Marketplace that stops when a download brought no file.
      *
      * @param object|null $client default: Matomo's own client
      */
@@ -167,15 +325,21 @@ final class ConnectorInstaller
         return new PluginInstaller(self::checkedClient($client ?? StaticContainer::get('Piwik\\Plugins\\Marketplace\\Api\\Client')));
     }
 
-    /** Stands in for Matomo's client of its Marketplace: a download without a file is an error. */
+    /** Stands in for Matomo's client of its Marketplace: a download without a file is an error, a file is measured before Matomo goes on. */
     private static function checkedClient(object $client): object
     {
-        return new class ($client) {
-            private object $client;
+        $downloaded = static function (string $zip): void {
+            Option::set(self::COPYING, implode(' ', array_merge([time()], self::measureZip($zip))));
+        };
 
-            public function __construct(object $client)
+        return new class ($client, $downloaded) {
+            private object $client;
+            private \Closure $downloaded;
+
+            public function __construct(object $client, \Closure $downloaded)
             {
                 $this->client = $client;
+                $this->downloaded = $downloaded;
             }
 
             /** @param string $name */
@@ -185,6 +349,7 @@ final class ConnectorInstaller
                 if (!is_string($file) || !is_file($file)) {
                     throw new \RuntimeException(Piwik::translate('General_DownloadFail_HttpRequestFail'));
                 }
+                ($this->downloaded)($file);
 
                 return $file;
             }
@@ -219,13 +384,16 @@ final class ConnectorInstaller
             return;
         }
         try {
-            $folder = $folder ?? (empty($GLOBALS['MATOMO_PLUGIN_COPY_DIR']) ? PluginManager::getPluginsDirectory() : $GLOBALS['MATOMO_PLUGIN_COPY_DIR'])
-                . self::CONNECTOR;
+            $folder = $folder ?? self::targetFolder();
             if (!is_link($folder) && !self::anotherInstallationRuns($downloads)) {
                 Filesystem::unlinkRecursive($folder, true);
             }
+            clearstatcache();
+            if (!file_exists($folder)) {
+                self::note('');
+            }
         } catch (\Throwable $e) {
-            // the files stay: leftHalfInstalled() then offers the installation again
+            // the files stay, and the note with them: unfinished()
         }
     }
 
@@ -241,15 +409,20 @@ final class ConnectorInstaller
         return $unpacked !== [] && max($unpacked) > time() - 600;
     }
 
-    /** @return int[] when the connectors in Matomo's folder for unpacked plugins were unpacked (Matomo deletes each one at the end) */
+    /**
+     * The connectors in Matomo's folder for unpacked plugins (Matomo deletes each one at the end).
+     *
+     * @return array<string, int> folder => when it was unpacked
+     */
     private static function unpackedAt(?string $downloads): array
     {
         $downloads = $downloads ?? StaticContainer::get('path.tmp') . PluginInstaller::PATH_TO_DOWNLOAD;
         $times = [];
-        foreach (is_dir($downloads) ? scandir($downloads) ?: [] : [] as $entry) {
-            if ($entry !== '.' && $entry !== '..' && is_dir($downloads . $entry . '/' . self::CONNECTOR)) {
+        foreach (self::entries($downloads) as $entry) {
+            $folder = $downloads . $entry . '/' . self::CONNECTOR;
+            if (is_dir($folder)) {
                 // false: deleted this very moment, so that installation has just ended and its connector is complete
-                $times[] = @filemtime($downloads . $entry) ?: time();
+                $times[$folder] = @filemtime($downloads . $entry) ?: time();
             }
         }
 
@@ -257,60 +430,11 @@ final class ConnectorInstaller
     }
 
     /**
-     * Whether files are there after an installation that failed: what removeLeftovers() could not or must not delete, or the
-     * rest of an earlier attempt. Nobody knows whether they are complete, so the page offers the installation again and never
-     * their activation. Pure.
-     *
-     * @param array{failed: string} $result of run()
-     * @param array<string, bool> $env read after the attempt
-     */
-    public static function leftHalfInstalled(array $result, array $env): bool
-    {
-        return $result['failed'] === 'install' && self::usableFiles($env);
-    }
-
-    /**
-     * What a click whose turn it is does: INSTALL, ACTIVATE or, with any other state, nothing but show the page. Complete files
-     * are activated. Beside an unpacked connector that is fresh or as old as they are, they may not be complete: that
-     * installation still copies (Matomo's own Marketplace) or died while it did. Then the click installs. Where this Matomo
-     * offers no installation, it waits for one that may still run (BUSY) and otherwise goes by the files.
-     *
-     * @param array<string, bool> $env read in this turn
-     * @param bool $install the click asks for an installation, whatever is there
-     * @param string|null $downloads default: Matomo's folder for unpacked plugins
-     * @param string|null $folder default: the connector's folder
-     */
-    public static function step(array $env, bool $install, ?string $downloads = null, ?string $folder = null): string
-    {
-        $anew = self::decide(self::withoutUsableFiles($env));
-        $state = $install ? $anew : self::decide($env);
-        if ($state !== self::ACTIVATE) {
-            return $state;
-        }
-        try {
-            clearstatcache();
-            $running = $unfinished = self::anotherInstallationRuns($downloads);
-            $copied = (int) @filemtime($folder ?? PluginManager::getPluginDirectory(self::CONNECTOR));
-            foreach (self::unpackedAt($downloads) as $unpacked) {
-                $unfinished = $unfinished || abs($copied - $unpacked) <= 600;
-            }
-        } catch (\Throwable $e) {
-            // e.g. a server where PHP may not list folders: the files decide
-            return self::ACTIVATE;
-        }
-        if ($unfinished && $anew === self::INSTALL) {
-            return self::INSTALL;
-        }
-
-        return $running ? self::BUSY : self::ACTIVATE;
-    }
-
-    /**
      * Before a click installs or activates: waits until no other click does (reloaded and clicked again, a second super user,
      * another Feinwerk plugin's page). Two installations at the same time empty the folder under each other, and one of them
      * can activate half a connector. The lock is in the database, so it holds for all web servers that use the same database
      * server, and the database frees it when a request dies. Matomo's own Marketplace does not know it, and the files of
-     * a request that died are still there: step().
+     * a request that died are still there: unfinished().
      *
      * @return string FREE, BUSY or DONE; after FREE and DONE endTurn() gives the turn back
      */
@@ -320,19 +444,41 @@ final class ConnectorInstaller
             if (!Db::getDbLock(self::lockName(), self::$waitSeconds)) {
                 return self::BUSY;
             }
+            self::keepConnection();
             // this request has read its config before the other one ended: look at the file again. Compared with that config, not
             // with the plugin manager: an old connector that Matomo does not load is in both, and this click updates it
-            $config = Config::getInstance();
-            $now = new GlobalSettingsProvider($config->getGlobalPath(), self::$configFile ?? $config->getLocalPath(), $config->getCommonPath());
-            $before = (array) ($config->Plugins['Plugins'] ?? []);
+            $before = (array) (Config::getInstance()->Plugins['Plugins'] ?? []);
 
-            return !in_array(self::CONNECTOR, $before, true) && in_array(self::CONNECTOR, (array) ($now->getSection('Plugins')['Plugins'] ?? []), true)
-                ? self::DONE
-                : self::FREE;
+            return !in_array(self::CONNECTOR, $before, true) && self::activatedInFile() ? self::DONE : self::FREE;
         } catch (\Throwable $e) {
             // a database without named locks, a config file that cannot be read: the click goes on as it did without them
             return self::FREE;
         }
+    }
+
+    /**
+     * The connection to the database is idle while Matomo downloads, up to a minute. A server that ends idle connections sooner
+     * would end the lock with it, and Matomo could not save the activation.
+     */
+    private static function keepConnection(): void
+    {
+        try {
+            // compared here: MySQL 8 refuses GREATEST() as the value of this variable
+            if ((int) Db::fetchOne('SELECT @@SESSION.wait_timeout') < 600) {
+                Db::exec('SET SESSION wait_timeout = 600');
+            }
+        } catch (\Throwable $e) {
+            // the server's own limit stays
+        }
+    }
+
+    /** Whether the config file has the connector as an active plugin now, whatever this request has loaded. */
+    private static function activatedInFile(): bool
+    {
+        $config = Config::getInstance();
+        $now = new GlobalSettingsProvider($config->getGlobalPath(), self::$configFile ?? $config->getLocalPath(), $config->getCommonPath());
+
+        return in_array(self::CONNECTOR, (array) ($now->getSection('Plugins')['Plugins'] ?? []), true);
     }
 
     public static function endTurn(): void
@@ -353,17 +499,6 @@ final class ConnectorInstaller
     }
 
     /**
-     * The same situation with files that cannot simply be activated, so that the page offers the installation. Pure.
-     *
-     * @param array<string, bool> $env
-     * @return array<string, bool>
-     */
-    public static function withoutUsableFiles(array $env): array
-    {
-        return ['compatible' => false] + $env;
-    }
-
-    /**
      * One config section's switch, read like `promotions`: 0, off, no, false and an empty value switch it off.
      *
      * @param array<string, mixed> $section
@@ -381,9 +516,13 @@ final class ConnectorInstaller
 
     /**
      * The current request's situation, computed once per request (Matomo's transient cache); never throws (on any
-     * doubt: hidden). @return array<string, bool>
+     * doubt: hidden).
+     *
+     * @param bool $byFile after a failed activation: Matomo counts a plugin as active before it writes the config file, also
+     *                     when it cannot write it. The file decides then
+     * @return array<string, bool>
      */
-    public static function environment(): array
+    public static function environment(bool $byFile = false): array
     {
         try {
             $cache = Cache::getTransientCache();
@@ -391,12 +530,12 @@ final class ConnectorInstaller
             if (is_array($cached)) {
                 return $cached;
             }
-            $env = self::readEnvironment();
+            $env = self::readEnvironment($byFile);
             $cache->save(self::ENV_CACHE, $env);
 
             return $env;
         } catch (\Throwable $e) {
-            return self::readEnvironment();
+            return self::readEnvironment($byFile);
         }
     }
 
@@ -409,6 +548,8 @@ final class ConnectorInstaller
     {
         // PHP remembers whether a file was there, and its time, within a request
         clearstatcache();
+        // another request may have written it
+        Option::clearCachedOption(self::COPYING);
         try {
             Cache::getTransientCache()->delete(self::ENV_CACHE);
         } catch (\Throwable $e) {
@@ -417,11 +558,11 @@ final class ConnectorInstaller
     }
 
     /** @return array<string, bool> */
-    private static function readEnvironment(): array
+    private static function readEnvironment(bool $byFile): array
     {
         $env = array_fill_keys(
             ['superUser', 'enabled', 'active', 'present', 'compatible', 'wordpress', 'phpOk', 'pluginsAdmin', 'marketplace',
-             'internet', 'autoUpdate', 'checkout'],
+             'internet', 'autoUpdate', 'checkout', 'unfinished'],
             false
         );
         try {
@@ -436,15 +577,18 @@ final class ConnectorInstaller
             $manager = PluginManager::getInstance();
             // activated in the config but not loaded (its requirements missing, e.g. an old connector after Matomo's
             // major update) counts as not active: the page offers the update
-            $env['active'] = $manager->isPluginActivated(self::CONNECTOR) && $manager->isPluginLoaded(self::CONNECTOR);
+            $env['active'] = $manager->isPluginActivated(self::CONNECTOR) && $manager->isPluginLoaded(self::CONNECTOR)
+                && (!$byFile || self::activatedInFile());
             if ($env['active'] || !$env['enabled']) {
                 return $env;
             }
             // the files decide (a link or a git checkout counts too), no directory scan
             $folder = PluginManager::getPluginDirectory(self::CONNECTOR);
             $env['present'] = self::filesPresent($folder);
-            $env['checkout'] = self::isCheckout($folder);
+            // Matomo may find the connector in another folder than the one its installer empties, or name a link's target
+            $env['checkout'] = self::isCheckout($folder) || self::isCheckout(self::targetFolder());
             $env['compatible'] = $env['present'] && self::requirementsMet();
+            $env['unfinished'] = $env['compatible'] && !$env['checkout'] && self::unfinished($folder);
             $env['wordpress'] = defined('ABSPATH') && function_exists('matomo_add_plugin');
             $env['phpOk'] = version_compare(PHP_VERSION, self::PHP_FLOOR, '>=');
             $env['pluginsAdmin'] = \Piwik\Plugins\CorePluginsAdmin\CorePluginsAdmin::isPluginsAdminEnabled();
@@ -460,25 +604,29 @@ final class ConnectorInstaller
     }
 
     /**
-     * Claims the menu entry for this request: true when it was free or is already this plugin's, false when another
-     * Feinwerk plugin shows it.
+     * Claims the menu entry for this request. The newest page wins, whatever the order of the plugins: a plugin that has not
+     * been updated for a while would lead to a page without the later corrections.
      *
      * @param \Matomo\Cache\Cache|null $cache Matomo's transient cache (null: the request's)
+     * @return string|null null: another plugin shows the entry; '': this one does; a plugin's name: this one does, and that
+     *                     plugin's entry has to go
      */
-    public static function claim(string $plugin = self::PLUGIN, $cache = null): bool
+    public static function claim(string $plugin = self::PLUGIN, $cache = null): ?string
     {
         try {
             $cache = $cache ?? Cache::getTransientCache();
-            $owner = $cache->fetch(self::CLAIM);
-            if ($owner === false || $owner === null || $owner === '') {
-                $cache->save(self::CLAIM, $plugin);
-
-                return true;
+            $owner = (string) $cache->fetch(self::CLAIM);
+            if ($owner !== '' && $owner !== $plugin) {
+                $version = 'Piwik\\Plugins\\' . $owner . '\\ConnectorInstaller\\ConnectorInstaller::VERSION';
+                if (defined($version) && constant($version) >= self::VERSION) {
+                    return null;
+                }
             }
+            $cache->save(self::CLAIM, $plugin);
 
-            return $owner === $plugin;
+            return $owner === $plugin ? '' : $owner;
         } catch (\Throwable $e) {
-            return true;
+            return '';
         }
     }
 

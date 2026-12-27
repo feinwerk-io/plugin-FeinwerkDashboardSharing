@@ -176,17 +176,23 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     color: ~"var(--theme-color-text-on-disabled, #666)" !important;
 }
 
-// Every action but the main one is Matomo's outlined button, so every action looks like one. Matomo fills a focused one
-// like the main action; the confirms focus Cancel on purpose, so a focused one stays outlined and shows a ring.
-.btn.fwsh-btn.btn-outline {
-    // A long label wraps inside the button: Matomo's has the fixed height of one line. 1 + 7 + 20 + 7 + 1 = its 36 px.
+// A long label wraps inside its button: Matomo's has the fixed height of one line. 8 + 20 + 8 = its 36 px.
+.btn.fwsh-btn {
     height: auto;
     min-height: 36px;
     max-width: 100%;
-    padding-top: 7px;
-    padding-bottom: 7px;
+    padding-top: 8px;
+    padding-bottom: 8px;
     line-height: 20px;
     white-space: normal;
+}
+
+// Every action but the main one is Matomo's outlined button, so every action looks like one. Matomo fills a focused one
+// like the main action; the confirms focus Cancel on purpose, so a focused one stays outlined and shows a ring.
+.btn.fwsh-btn.btn-outline {
+    // 1 + 7 + 20 + 7 + 1: with its border as high as a filled button
+    padding-top: 7px;
+    padding-bottom: 7px;
 
     &:not([disabled]):focus:not(:hover) {
         background: none;
@@ -268,6 +274,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     font-weight: bold;
     line-height: 1.4;
     color: inherit;
+    overflow-wrap: anywhere; // it may name a user: a long login never runs under the x
 }
 
 .fwsh-modalClose {
@@ -363,6 +370,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     padding: 3px 6px;
     border-radius: 3px;
     cursor: pointer;
+    overflow-wrap: anywhere; // an e-mail address as login stays inside the list
 
     &:hover { background: ~"var(--theme-color-background-tinyContrast, #f2f7fc)"; }
 }
@@ -398,9 +406,12 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 .fwsh-siteHint { margin: 0 0 4px 35px; }
 .fwsh-linkNote { margin: 0 0 10px; font-size: 13px; }
 .fwsh-linkField { margin-top: 12px; }
-.fwsh-status .fwsh-statusActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 10px; }
+.fwsh-status .fwsh-statusActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 10px; font-size: 13px; }
+.fwsh-linkHint { margin: 4px 0 0; }
 .fwsh-availShowAll { margin-top: 12px; font-size: 13px; text-align: left; }
-.fwsh-statusLine .fwsh-linkButton.fwsh-copyLink { margin-right: 8px; color: inherit; text-align: left; } // the notice's own text colour: enough contrast on it
+.fwsh-statusLine .fwsh-linkButton.fwsh-copyLink { margin-right: 8px; }
+.fwsh-statusLine .fwsh-linkButton.fwsh-copyLink,
+.fwsh-status .fwsh-linkButton.fwsh-changeShare { color: inherit; text-align: left; } // the notice's own text colour: enough contrast on it
 // the Stop sharing question of a row in "Your other shares": the same warning box as in the status line
 .fwsh-confirm.fwsh-confirmBoxed { margin: 4px 0 8px; }
 // the icon at the first line of the question, not beside its buttons
@@ -491,6 +502,11 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     + .fwsh-confirm:not(.fwsh-confirmBoxed) { padding-bottom: 8px; }
 }
 
+// The user's other shares in two lines each: the name with its recipients, then the count and Stop sharing
+.fwsh-otherShares .fwsh-shareRow { flex-wrap: wrap; row-gap: 2px; }
+.fwsh-otherShares .fwsh-shareName { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
+.fwsh-otherShares .fwsh-shareMeta { margin-right: auto; }
+
 // Import list: the name on up to three lines and, below it, who shares it. Matomo pads a button 2rem on each side, a row
 // needs less.
 .fwsh-availRow {
@@ -521,10 +537,6 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     .fwsh-specific > .fwsh-searchWrap ~ .fwsh-selectedTotal { order: 1; min-height: 16px; margin: 4px 0; }
     .fwsh-specific > .fwsh-showAll,
     .fwsh-specific > .fwsh-loginsLink { align-self: flex-start; }
-    // the user's other shares in two lines: the name with its recipients, then the count and Stop sharing
-    .fwsh-otherShares .fwsh-shareRow { flex-wrap: wrap; row-gap: 2px; }
-    .fwsh-otherShares .fwsh-shareName { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
-    .fwsh-otherShares .fwsh-shareMeta { margin-right: auto; }
     .fwsh-linked .fwsh-confirm { display: flex; }
     .fwsh-confirm > .btn,
     .fwsh-footer > .btn { flex: 1 1 auto; }

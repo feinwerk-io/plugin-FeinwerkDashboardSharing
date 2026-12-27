@@ -20,11 +20,13 @@
  * needs nothing in the template, so it helps the page of every plugin, whichever copy runs.
  * Version 5: the focus stays on the copy button of the console command. Matomo copies through a hidden field that it
  * focuses and removes, which leaves the keyboard at the top of the page.
+ * Version 6: after the click the address names the page instead of the click, whose key is used up: loading the page again
+ * otherwise only asks for another click. Copying the command fills the status region, too.
  * Tested with 1 to 20 copies, mixed with older and newer versions.
  */
 (function ($) {
     'use strict';
-    var VERSION = 5;
+    var VERSION = 6;
     if ((window.fwciKit || 0) >= VERSION) {
         return;
     }
@@ -74,6 +76,15 @@
     });
 
     $(function () {
+        var here = window.URLSearchParams ? new window.URLSearchParams(window.location.search) : null;
+        if (here && here.get('action') === 'connectorInstallerRun' && $('.fwci').length && window.history.replaceState) {
+            here.set('action', 'connectorInstaller');
+            ['nonce', 'retry', 'install'].forEach(function (name) {
+                here.delete(name);
+            });
+            window.history.replaceState(window.history.state, '', '?' + here.toString());
+        }
+
         var $message = $('.fwci .fwci__error, .fwci .fwci__again').first();
         if (!$message.length) {
             return;
@@ -88,6 +99,13 @@
     // Matomo's own handler sits on the button and has run by now
     $(document).on('click', '.fwci .copyToClipboardButton', function () {
         this.focus();
+        var $status = $(this).closest('.fwci').find('[data-fwci-status]');
+        var copied = $(this).parent().find('.copyToClipboardCopiedDiv').text();
+        // emptied first: the same words a second time are no change that a screen reader announces
+        $status.text('');
+        window.setTimeout(function () {
+            $status.text(copied);
+        }, 100);
     });
 
     $(document).on('click', '.fwci__run', function (ev) {

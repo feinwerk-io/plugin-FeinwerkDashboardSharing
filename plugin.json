@@ -1,7 +1,7 @@
 {
     "name": "FeinwerkDashboardSharing",
     "description": "Share a dashboard with your team. Colleagues subscribe to a read-only copy that picks up your changes every time they open it.",
-    "version": "6.5.0",
+    "version": "6.6.0",
     "theme": false,
     "keywords": ["dashboard", "sharing", "share", "team", "read-only", "sync"],
     "require": { "matomo": ">=6.0.0-b1,<7.0.0-b1", "php": ">=8.1.0" },

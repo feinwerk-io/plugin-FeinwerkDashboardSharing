@@ -16,7 +16,7 @@ No. Only the widgets and their layout are shared. Every recipient sees the numbe
 
 __Can I change who receives a shared dashboard?__
 
-Yes. Open the dashboard and click *Share dashboard*: the dialog shows whether and with whom it is shared. Change the recipients and click *Update share*, which becomes active once you have changed something. A dashboard has one share. If colleagues would stop receiving updates, the dialog asks first, and their copy stays as an ordinary dashboard.
+Yes. Open the dashboard and click *Share dashboard*: the dialog shows whether and with whom it is shared. Change the recipients and click *Update share*, which becomes active once you have changed something. Right after sharing, *Change recipients* leads back to the form. A dashboard has one share. If colleagues would stop receiving updates, the dialog asks first, and their copy stays as an ordinary dashboard.
 
 __What happens when I stop sharing or remove the original?__
 
@@ -29,6 +29,10 @@ Their shares end, and the copies of the subscribers are no longer updated. To av
 __Does it work with per-widget segments?__
 
 Yes, together with Feinwerk Dashboard Segment: subscribers then also get the segment and time range of each widget. Feinwerk Dashboard Sharing works on its own as well.
+
+__Does it work in Matomo for WordPress?__
+
+Yes, from version 5.9.0 on. A recipient who is not signed in to WordPress yet opens the link you sent once more after signing in.
 
 __Does the plugin change Matomo?__
 

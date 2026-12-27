@@ -269,9 +269,8 @@ class Sharing
      */
     public function createShare($ownerLogin, $idDashboard, $name, $shareToAll, array $targetLogins, $now, int $idSite = 0)
     {
-        $db = Db::get();
-        $db->beginTransaction();
-        try {
+        return Transaction::run(function () use ($ownerLogin, $idDashboard, $name, $shareToAll, $targetLogins, $now, $idSite): int {
+            $db = Db::get();
             $db->insert($this->sharePrefixed, ($idSite > 0 ? array('idsite' => $idSite) : array()) + array(
                 'owner_login'  => $ownerLogin,
                 'iddashboard'  => (int) $idDashboard,
@@ -287,12 +286,9 @@ class Sharing
                 }
                 $db->insert($this->targetPrefixed, array('idshare' => $idShare, 'target_login' => $login));
             }
-            $db->commit();
-        } catch (\Throwable $e) {
-            $db->rollBack();
-            throw $e;
-        }
-        return $idShare;
+
+            return $idShare;
+        });
     }
 
     /**
@@ -313,9 +309,7 @@ class Sharing
         })));
         // the user lookups before the transaction, each target once
         $resolve = $this->resolverFor($targets);
-        $db = Db::get();
-        $db->beginTransaction();
-        try {
+        return Transaction::run(function () use ($idShare, $name, $shareToAll, $targets, $resolve, $idSite, $owner): int {
             $share = $this->lockShare($idShare) ? $this->getShare($idShare) : false;
             if (!$share || ($owner !== '' && (string) $share['owner_login'] !== $owner)) {
                 // deleted or handed over meanwhile: no targets for a share that is gone
@@ -330,7 +324,7 @@ class Sharing
             );
             Db::query(sprintf('DELETE FROM `%s` WHERE `idshare` = ?', $this->targetPrefixed), array($idShare));
             foreach ($targets as $login) {
-                $db->insert($this->targetPrefixed, array('idshare' => $idShare, 'target_login' => $login));
+                Db::get()->insert($this->targetPrefixed, array('idshare' => $idShare, 'target_login' => $login));
             }
             $losing = $this->losing($idShare, (bool) $shareToAll, $targets, $resolve, $idSite, $formerSite);
             foreach ($losing as $link) {
@@ -339,13 +333,9 @@ class Sharing
                     array($idShare, $link['subscriber_login'], (int) $link['iddashboard'])
                 );
             }
-            $db->commit();
-        } catch (\Throwable $e) {
-            $db->rollBack();
-            throw $e;
-        }
 
-        return count($losing);
+            return count($losing);
+        });
     }
 
     /**
@@ -588,20 +578,14 @@ class Sharing
      */
     public function renameDashboards(array $renames)
     {
-        $db = Db::get();
-        $db->beginTransaction();
-        try {
+        Transaction::run(function () use ($renames): void {
             foreach ($renames as $rename) {
                 Db::query(
                     sprintf('UPDATE `%s` SET `name` = ? WHERE `login` = ? AND `iddashboard` = ?', Common::prefixTable('user_dashboard')),
                     array((string) $rename[2], (string) $rename[0], (int) $rename[1])
                 );
             }
-            $db->commit();
-        } catch (\Throwable $e) {
-            $db->rollBack();
-            throw $e;
-        }
+        });
     }
 
     /** @return array<int, array{subscriber_login:string, iddashboard:int}> the subscriptions of one share */
@@ -879,9 +863,7 @@ class Sharing
      */
     public function deleteShare($idShare, bool $onlyWithoutRecipients = false, ?callable $onlyIf = null)
     {
-        $db = Db::get();
-        $db->beginTransaction();
-        try {
+        return Transaction::run(function () use ($idShare, $onlyWithoutRecipients, $onlyIf): bool {
             $delete = true;
             if ($onlyWithoutRecipients || $onlyIf) {
                 $share = $this->lockShare($idShare) ? $this->getShare($idShare) : false;
@@ -893,13 +875,9 @@ class Sharing
                 Db::query(sprintf('DELETE FROM `%s` WHERE `idshare` = ?', $this->targetPrefixed), array((int) $idShare));
                 $this->deleteLinksForShare($idShare);
             }
-            $db->commit();
-        } catch (\Throwable $e) {
-            $db->rollBack();
-            throw $e;
-        }
 
-        return $delete;
+            return $delete;
+        });
     }
 
     /**

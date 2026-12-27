@@ -11,6 +11,12 @@
     margin-bottom: 4px;
 }
 
+/* the other way, apart from the button */
+.fwci .fwci__byhand,
+#content .fwci p.fwci__byhand {
+    margin-top: 20px;
+}
+
 /* the message has the focus after a failed click (javascripts/connectorinstaller.js); it is no control, so no ring */
 .fwci .fwci__error:focus,
 .fwci .fwci__again:focus {
@@ -99,7 +105,7 @@
     pointer-events: none;
 }
 
-/* the progress for screen readers (javascripts/connectorinstaller.js fills it after the click) */
+/* the progress and "copied" for screen readers (javascripts/connectorinstaller.js fills it) */
 .fwci .fwci__status {
     position: absolute;
     width: 1px;
