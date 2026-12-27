@@ -29,15 +29,22 @@ class Menu extends \Piwik\Plugin\Menu
 
     /**
      * Kit: "Feinwerk Plugins" > "Feinwerk Connector installieren" (or "aktivieren") for super users while the connector
-     * is not active, once across all Feinwerk plugins (ConnectorInstaller::claim()). The connector's own entries take the
+     * is not active, once across all Feinwerk plugins, for the newest page (ConnectorInstaller::claim()). The connector's own entries take the
      * same section once it is active. Never breaks the menu.
      */
     private function addConnectorInstaller(MenuAdmin $menu): void
     {
         try {
             $env = ConnectorInstaller::environment();
-            if (ConnectorInstaller::decide($env) === ConnectorInstaller::HIDDEN || !ConnectorInstaller::claim()) {
+            if (ConnectorInstaller::decide($env) === ConnectorInstaller::HIDDEN) {
                 return;
+            }
+            $older = ConnectorInstaller::claim();
+            if ($older === null) {
+                return;
+            }
+            if ($older !== '') {
+                $menu->remove($older . '_ConnectorInstallerSection');
             }
             // the icon of the connector's own section. Matomo applies a section icon only when the section itself is
             // added as an entry (as PrivacyManager does): without it the left menu shows its default arrow.

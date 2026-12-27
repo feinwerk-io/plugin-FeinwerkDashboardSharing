@@ -9,9 +9,9 @@
 
 namespace Piwik\Plugins\FeinwerkDashboardSharing;
 
-use Piwik\Db;
 use Piwik\Plugins\Dashboard\Model as DashboardModel;
 use Piwik\Plugins\FeinwerkDashboardSharing\Dao\Sharing;
+use Piwik\Plugins\FeinwerkDashboardSharing\Dao\Transaction;
 use Piwik\Plugins\FeinwerkDashboardSharing\Exception\InvalidRequestException;
 use Piwik\Plugins\FeinwerkDashboardSharing\Exception\NotFoundException;
 
@@ -64,9 +64,7 @@ class SharingService
         }
 
         // Dashboard, overrides and link must appear together or not at all.
-        $db = Db::get();
-        $db->beginTransaction();
-        try {
+        list($idCopy, $isNew) = Transaction::run(function () use ($idShare, $share, $layout, $subscriberLogin, $idSites): array {
             // Two subscribes at once wait for each other here; the second one then finds the first one's copy, and a
             // share deleted or changed meanwhile gets no subscription it no longer offers.
             if (!$this->sharing->lockShare($idShare)) {
@@ -76,8 +74,7 @@ class SharingService
             // removes such a link)
             $existing = $this->existingCopy($idShare, $subscriberLogin, false);
             if ($existing !== null) {
-                $db->commit();
-                return $existing;
+                return array((int) $existing, false);
             }
             if (!$this->isOfferedTo($idShare, $subscriberLogin, $idSites)) {
                 throw new NotFoundException(sprintf('Share not available: idShare %d is not offered to you. Shares offered to you: FeinwerkDashboardSharing.getAvailableShares.', $idShare));
@@ -93,16 +90,16 @@ class SharingService
             \Piwik\Piwik::postEvent('FeinwerkDashboardSharing.copyWidgetOverrides',
                 array($share['owner_login'], $share['iddashboard'], $subscriberLogin, $newIdDashboard));
             $this->sharing->createLink($subscriberLogin, $newIdDashboard, $idShare);
-            $db->commit();
-        } catch (\Throwable $e) {
-            $db->rollBack();
-            throw $e;
-        }
-        // The copy may have the id of a dashboard of the subscriber's that was removed while the plugin was not loaded:
-        // its shares must not serve the copy. After the commit, as deleting a share opens a transaction of its own.
-        $this->forgetSharesOf($subscriberLogin, (int) $newIdDashboard);
 
-        return $newIdDashboard;
+            return array((int) $newIdDashboard, true);
+        });
+        if ($isNew) {
+            // The copy may have the id of a dashboard of the subscriber's that was removed while the plugin was not loaded:
+            // its shares must not serve the copy. After the commit, as deleting a share opens a transaction of its own.
+            $this->forgetSharesOf($subscriberLogin, $idCopy);
+        }
+
+        return $idCopy;
     }
 
     /**
@@ -296,10 +293,7 @@ class SharingService
         $this->forgetRemovedDashboardsOf($newOwner);
 
         // dashboard, widget settings and share move together or not at all
-        /** @var \Piwik\Db\AdapterInterface&\Zend_Db_Adapter_Abstract $db */
-        $db = Db::get();
-        $db->beginTransaction();
-        try {
+        list($idDashboard, $ends) = Transaction::run(function () use ($idShare, $newOwner): array {
             $share = $this->sharing->lockShare($idShare) ? $this->sharing->getShare($idShare) : false;
             if ($share) {
                 $this->checkMayOwn($share, $newOwner); // owner and website as they are now
@@ -322,11 +316,9 @@ class SharingService
             $ends = $this->endsWith($share, $newOwner);
             $this->sharing->moveShare($idShare, $newOwner, $idDashboard);
             $this->sharing->removeTarget($idShare, $newOwner);
-            $db->commit();
-        } catch (\Throwable $e) {
-            $db->rollBack();
-            throw $e;
-        }
+
+            return array($idDashboard, $ends);
+        });
         if ($ends) {
             $ends = $this->sharing->deleteShare($idShare, true); // opens a transaction of its own
         }

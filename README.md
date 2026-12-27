@@ -87,11 +87,13 @@ hard dependency on Feinwerk Dashboard Segment.
    or **All users who can see one of your websites**. Admins pick the users from a list, which offers a search field
    when it is long; when the search finds nobody, the text can be added as a login with one click, and **Enter logins instead**
    opens the field for typed logins. A share names at most 500 users.
-4. Click **Share**. The dialog confirms it and tells you where your colleagues find the dashboard.
+4. Click **Share**. The dialog confirms it and tells you where your colleagues find the dashboard. **Change recipients**
+   leads back to the form.
 
 To tell your colleagues, click **Copy link for recipients**, which the dialog offers right after sharing and whenever you
 open it again, and send them the link. Whoever opens it signs in to Matomo and sees this one dashboard ready to import
-(**Show all shared dashboards** lists the others), or their copy if they already have one.
+(**Show all shared dashboards** lists the others), or their copy if they already have one. In Matomo for WordPress, whoever
+is not signed in yet opens the link once more after signing in.
 The link gives nobody access: a person the dashboard is not shared with learns nothing about it.
 
 A dashboard has one share. A shared dashboard reads **Shared** in the bar at the top and is marked in the Dashboard
@@ -170,8 +172,8 @@ List the dashboards shared with you, and subscribe to one (the answer is the num
     index.php?module=API&method=FeinwerkDashboardSharing.getAvailableShares&filter_limit=-1&format=json&token_auth=...
     index.php?module=API&method=FeinwerkDashboardSharing.subscribeToShare&idShare=5&format=json&token_auth=...
 
-What a share is for you (`available`, `subscribed` with the number of your copy, or `own`; HTTP 404 if it is not offered
-to you):
+What a share is for you (`available` with the `owner` who shares it, `subscribed` with the number of your copy, or `own`;
+HTTP 404 if it is not offered to you):
 
     index.php?module=API&method=FeinwerkDashboardSharing.getShareForMe&idShare=5&format=json&token_auth=...
 

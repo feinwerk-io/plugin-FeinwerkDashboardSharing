@@ -1,5 +1,26 @@
 # Changelog
 
+## 5.9.0
+
+- After sharing, the dialog shows the result alone, with "Copy link for recipients" as its main button. "Change recipients"
+  brings the form back.
+- The link for recipients says who shares the dashboard and what the copy is, in one line each.
+- "Your other shares" no longer cuts off the recipients on a wide screen.
+- Matomo for WordPress: sharing, subscribing and all other changes work there. Until now they failed with an error message.
+- After "Stop sharing" the dialog says "Close" instead of "Cancel", and names the subscribers only if there were any.
+- The page that installs the Feinwerk Connector is translated into all 29 languages, except for two rarely shown messages.
+- A double click on "Stop sharing" or "Unsubscribe" no longer answers the question that follows.
+- Installing the Feinwerk Connector: Matomo remembers an installation that was interrupted, for example by a time limit or a
+  full disk. The page then offers the installation again and never activates an incomplete connector.
+- Installing the Feinwerk Connector: it also works on servers whose database ends idle connections early.
+- Installing the Feinwerk Connector: the page says when another installation is still running, and when the connector's
+  folder is a link or a git checkout, how to update the connector there.
+- "Cancel" right after a click on "Share" or "Update share", while the recipients are still being checked, now cancels:
+  nothing is saved.
+- After "Stop sharing" the dialog also names a subscriber who has subscribed since the dialog was opened.
+- Long logins, for example e-mail addresses, stay inside the list of users, also on a phone.
+- API: `getShareForMe` also names the owner of a share you can subscribe to.
+
 ## 5.8.0
 
 - 24 more languages: Basque, Brazilian Portuguese, Bulgarian, Catalan, Chinese (simplified and traditional), Czech, Danish,

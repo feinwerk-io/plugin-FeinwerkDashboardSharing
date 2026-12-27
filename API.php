@@ -283,27 +283,30 @@ class API extends \Piwik\Plugin\API
      * owner sends to the recipients asks this.
      *
      * @param int $idShare id of a share; 404 if it is unknown or not offered to you (the same answer for both)
-     * @return array{idshare:int, state:string, iddashboard:int|null} state: 'available' (subscribeToShare() gives you a
-     *         copy), 'subscribed' (you have one) or 'own' (you share it yourself); iddashboard: your copy for
-     *         'subscribed', your shared dashboard for 'own', null for 'available'
+     * @return array{idshare:int, state:string, iddashboard:int|null, owner:string|null} state: 'available'
+     *         (subscribeToShare() gives you a copy), 'subscribed' (you have one) or 'own' (you share it yourself);
+     *         iddashboard: your copy for 'subscribed', your shared dashboard for 'own', null for 'available'; owner: the
+     *         login of the user who shares it for 'available', null otherwise
      */
     public function getShareForMe(int $idShare): array
     {
         $login = $this->checkAndGetLogin();
         $link = $this->sharing->getLinkForShare($idShare, $login);
         if ($link && $this->dashboardExists($login, (int) $link['iddashboard'])) {
-            return array('idshare' => $idShare, 'state' => 'subscribed', 'iddashboard' => (int) $link['iddashboard']);
+            return array('idshare' => $idShare, 'state' => 'subscribed', 'iddashboard' => (int) $link['iddashboard'], 'owner' => null);
         }
         foreach ($this->sharing->getSharesByOwner($login) ?: array() as $share) {
             if ((int) $share['idshare'] === $idShare) {
-                return array('idshare' => $idShare, 'state' => 'own', 'iddashboard' => (int) $share['iddashboard']);
+                return array('idshare' => $idShare, 'state' => 'own', 'iddashboard' => (int) $share['iddashboard'], 'owner' => null);
             }
         }
-        if (!in_array($idShare, array_column($this->getAvailableShares(), 'idshare'), true)) {
-            throw new NotFoundException(sprintf('Share not available: idShare %d is not offered to you. Shares offered to you: FeinwerkDashboardSharing.getAvailableShares.', $idShare));
+        foreach ($this->getAvailableShares() as $share) {
+            if ($share['idshare'] === $idShare) {
+                return array('idshare' => $idShare, 'state' => 'available', 'iddashboard' => null, 'owner' => (string) $share['owner']);
+            }
         }
 
-        return array('idshare' => $idShare, 'state' => 'available', 'iddashboard' => null);
+        throw new NotFoundException(sprintf('Share not available: idShare %d is not offered to you. Shares offered to you: FeinwerkDashboardSharing.getAvailableShares.', $idShare));
     }
 
     /**
