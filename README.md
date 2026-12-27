@@ -10,9 +10,9 @@ open it.
 Dashboards in Matomo are personal. If you have built a dashboard that your colleagues should also see, you would
 normally have to recreate it for each person. Feinwerk Dashboard Sharing lets you share it instead:
 
-- **Share with specific users, with everyone on a website or with your whole team:** pick the Matomo users who may
-  subscribe, or offer the dashboard to all users of one website or to all users who can see one of your websites. Users
-  who get access later are included automatically.
+- **Share with specific users, with everyone who has access to a website or with your whole team:** pick the Matomo users
+  who may subscribe, or offer the dashboard to all users with access to one website or to all users who can see one of
+  your websites. Users who get access later are included automatically.
 - **Always up to date:** a subscriber gets their own copy of the dashboard. When you change your dashboard, the copy is
   updated the next time the subscriber opens it.
 - **Read-only for recipients:** subscribers can look at the shared dashboard, but the dashboard offers them no way to
@@ -25,7 +25,7 @@ normally have to recreate it for each person. Feinwerk Dashboard Sharing lets yo
   (super users need no website in common, but a share for specific users is offered to them only when it names them). A
   dashboard shared with the users of one website is offered only to users who can see exactly that website.
   Recipients see the reports with their own permissions, so only for websites they can access in Matomo.
-- **Light and dark mode; English, German, French, Spanish and Italian.**
+- **Light and dark mode; 29 languages, among them English, German, French, Spanish and Italian.**
 
 The plugin never modifies Matomo core or the bundled Dashboard plugin and keeps shares and subscriptions in tables of
 its own, so it survives Matomo updates.
@@ -62,7 +62,7 @@ hard dependency on Feinwerk Dashboard Segment.
 ## Requirements
 
 - Matomo 6
-- Matomo 5: version 5.x, Matomo 6: version 6.x
+- Matomo 5 (5.12 or newer): version 5.x, Matomo 6: version 6.x
 - PHP 8.1 or newer
 - The bundled **Dashboard** plugin (active by default).
 
@@ -83,14 +83,15 @@ hard dependency on Feinwerk Dashboard Segment.
 1. Open the dashboard you want to share.
 2. Click **Share dashboard** in the bar at the top, next to the date and segment selection.
 3. Enter a name for recipients (up to 100 characters) and choose who may subscribe: **Specific users** (the
-   default) with a comma-separated list of logins, **All users of the website ...** (the one you have open), or **All
-   users who can see one of your websites**. Admins pick the users from a list, which offers a search field when it is
-   long; when the search finds nobody, the text can be added as a login with one click, and **Enter logins instead**
+   default) with a comma-separated list of logins, **All users with access to the website ...** (the one you have open),
+   or **All users who can see one of your websites**. Admins pick the users from a list, which offers a search field
+   when it is long; when the search finds nobody, the text can be added as a login with one click, and **Enter logins instead**
    opens the field for typed logins. A share names at most 500 users.
 4. Click **Share**. The dialog confirms it and tells you where your colleagues find the dashboard.
 
-To tell your colleagues, click **Copy link for recipients** in the dialog of the shared dashboard and send them the link.
-Whoever opens it signs in to Matomo and finds the dashboard ready to import, or their copy if they already have one.
+To tell your colleagues, click **Copy link for recipients**, which the dialog offers right after sharing and whenever you
+open it again, and send them the link. Whoever opens it signs in to Matomo and sees this one dashboard ready to import
+(**Show all shared dashboards** lists the others), or their copy if they already have one.
 The link gives nobody access: a person the dashboard is not shared with learns nothing about it.
 
 A dashboard has one share. A shared dashboard reads **Shared** in the bar at the top and is marked in the Dashboard
@@ -144,8 +145,8 @@ invalid input answers with HTTP 400. Methods that return a list give at most 100
 `filter_limit=-1` (all entries); `filter_limit` and `filter_offset` page through them.
 
 Share a dashboard, or change its share (a dashboard has one share; `shareToAll=1` offers it to everyone who can see one
-of your websites, `usersOfSite=1` to all users of the website with this number, otherwise `targetLogins` lists at most 500
-logins separated by commas; a synced copy cannot be shared, HTTP 400):
+of your websites, `usersOfSite=1` to all users with access to the website with this number, otherwise `targetLogins`
+lists at most 500 logins separated by commas; a synced copy cannot be shared, HTTP 400):
 
     index.php?module=API&method=FeinwerkDashboardSharing.shareDashboard&idDashboard=3&name=Team%20KPIs&targetLogins=anna,ben&format=json&token_auth=...
     index.php?module=API&method=FeinwerkDashboardSharing.shareDashboard&idDashboard=3&name=Team%20KPIs&usersOfSite=1&format=json&token_auth=...

@@ -199,6 +199,7 @@ class FeinwerkDashboardSharing extends \Piwik\Plugin
         $keys[] = 'FeinwerkDashboardSharing_ShareAddLogin';
         $keys[] = 'FeinwerkDashboardSharing_ImportSearch';
         $keys[] = 'FeinwerkDashboardSharing_ImportNoMatch';
+        $keys[] = 'FeinwerkDashboardSharing_ImportShowAll';
         $keys[] = 'FeinwerkDashboardSharing_ImportButtonShort';
         $keys[] = 'FeinwerkDashboardSharing_ShareLoginsLabel';
         $keys[] = 'FeinwerkDashboardSharing_ShareLoginsHelp';

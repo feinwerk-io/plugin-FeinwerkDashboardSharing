@@ -11,6 +11,66 @@
     margin-bottom: 4px;
 }
 
+/* the message has the focus after a failed click (javascripts/connectorinstaller.js); it is no control, so no ring */
+.fwci .fwci__error:focus,
+.fwci .fwci__again:focus {
+    outline: none;
+}
+
+/* a long path or address in Matomo's message wraps instead of making the page wider than a phone */
+.fwci .fwci__error,
+.fwci .fwci__error code {
+    overflow-wrap: anywhere;
+}
+
+/* the console command with Matomo's copy button: it wraps beside the button instead of running under it on a phone */
+.fwci .fwci__command pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding-right: 64px;
+}
+
+/* phones and tablets: the button has its own row below the command, with the "copied" note beside it, and does not unfold:
+   beside the command, or unfolded on a small phone, it covers the command */
+@media (max-width: 1100px) {
+    .fwci .fwci__command pre {
+        padding-right: 20px;
+        padding-bottom: 64px;
+    }
+
+    .fwci .fwci__command .copyToClipboardPositionDiv {
+        top: auto;
+        bottom: .5em;
+        left: .5em;
+        display: flex;
+        flex-direction: row-reverse;
+        align-items: center;
+    }
+
+    .fwci .fwci__command .copyToClipboardButton {
+        flex: none;
+    }
+
+    .fwci .fwci__command .copyToClipboardButton:hover {
+        max-width: 3em;
+    }
+
+    .fwci .fwci__command .copyToClipboardCopiedDiv {
+        top: 0;
+    }
+}
+
+/* Matomo's button and its "copied" note are white in dark mode too, so their text stays dark */
+.fwci .fwci__command .copyToClipboardButton,
+.fwci .fwci__command .copyToClipboardCopiedDiv {
+    color: #333;
+}
+
+.fwci .fwci__command .copyToClipboardButton:focus-visible {
+    outline: 2px solid #8fc0f5;
+    outline-offset: 2px;
+}
+
 /* Matomo's muted help text; #content outranks core's #content .card-content p */
 .fwci .fwci__note,
 #content .fwci p.fwci__note {

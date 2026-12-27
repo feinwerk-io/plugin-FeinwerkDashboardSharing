@@ -304,6 +304,12 @@ class Controller extends \Piwik\Plugin\Controller
 
             return '';
         }
+        // "try again" after an installation that stopped halfway: install, do not activate the files it left. Every other
+        // click decides by the files, so it activates a connector that was put there by hand in the meantime
+        $install = Common::getRequestVar('install', 0, 'int') === 1;
+        if ($install) {
+            $env = ConnectorInstaller::withoutUsableFiles($env);
+        }
         $state = ConnectorInstaller::decide($env);
         if ($state !== ConnectorInstaller::INSTALL && $state !== ConnectorInstaller::ACTIVATE) {
             return $this->renderConnectorInstaller($env, null);
@@ -316,6 +322,7 @@ class Controller extends \Piwik\Plugin\Controller
             'action' => 'connectorInstallerRun',
             'nonce' => $nonce,
             'retry' => $retry ? 1 : 0,
+            'install' => $install ? 1 : 0,
         ]);
         if (!$verified) {
             // Matomo is sending the user to its password page (it returns only when its redirect is off)
@@ -328,36 +335,77 @@ class Controller extends \Piwik\Plugin\Controller
             // nothing is installed, the page comes back with a fresh button and a short note. A second failure in a row
             // has a lasting cause (proxy, trusted host, origin): then Matomo's own reason, which may hold its FAQ link.
             return $retry
-                ? $this->renderConnectorInstaller($env, ['ok' => false, 'message' => $nonceError, 'html' => true])
-                : $this->renderConnectorInstaller($env, null, true);
+                ? $this->renderConnectorInstaller($env, ['ok' => false, 'message' => $nonceError, 'html' => true], false, $install)
+                : $this->renderConnectorInstaller($env, null, true, $install);
         }
-        Nonce::discardNonce(ConnectorInstaller::NONCE);
+        $turn = ConnectorInstaller::claimTurn();
+        if ($turn === ConnectorInstaller::BUSY) {
+            // the other installation takes longer than a click may wait: nothing is done, the button stays
+            $anew = ConnectorInstaller::withoutUsableFiles($env);
 
+            return $this->renderConnectorInstaller(ConnectorInstaller::decide($anew) === ConnectorInstaller::INSTALL ? $anew : $env, null, false, $install, true);
+        }
+        try {
+            Nonce::discardNonce(ConnectorInstaller::NONCE);
+            if ($turn === ConnectorInstaller::DONE) {
+                ConnectorInstaller::endTurn();
+                Url::redirectToUrl(ConnectorInstaller::CONNECTOR_URL);
+
+                return '';
+            }
+
+            return $this->installConnector($install);
+        } finally {
+            ConnectorInstaller::endTurn();
+        }
+    }
+
+    /**
+     * Kit: the click's work, while no other click installs.
+     *
+     * @param bool $install install, also when files are there
+     */
+    private function installConnector(bool $install): string
+    {
+        // another click may have installed the connector, or removed half of one, while this one waited for its turn
+        ConnectorInstaller::forgetEnvironment();
+        $env = ConnectorInstaller::environment();
+        $step = ConnectorInstaller::step($env, $install);
+        if ($step !== ConnectorInstaller::INSTALL && $step !== ConnectorInstaller::ACTIVATE) {
+            return $this->renderConnectorInstaller($env, null, false, false, $step === ConnectorInstaller::BUSY);
+        }
         $result = ConnectorInstaller::run(
-            ConnectorInstaller::usableFiles($env),
+            $step === ConnectorInstaller::ACTIVATE,
             static function (): void {
-                (new \Piwik\Plugins\CorePluginsAdmin\PluginInstaller())->installOrUpdatePluginFromMarketplace(ConnectorInstaller::CONNECTOR);
+                ConnectorInstaller::pluginInstaller()->installOrUpdatePluginFromMarketplace(ConnectorInstaller::CONNECTOR);
             },
             static function (): void {
                 PluginManager::getInstance()->activatePlugin(ConnectorInstaller::CONNECTOR);
             }
         );
         if ($result['ok']) {
+            // the redirect ends the request
+            ConnectorInstaller::endTurn();
             Url::redirectToUrl(ConnectorInstaller::CONNECTOR_URL);
         }
 
+        ConnectorInstaller::removeLeftovers($result);
         // the snapshot is from before the click: read the situation the attempt left (downloaded but not activated)
         ConnectorInstaller::forgetEnvironment();
+        $env = ConnectorInstaller::environment();
+        $install = ConnectorInstaller::leftHalfInstalled($result, $env);
 
-        return $this->renderConnectorInstaller(ConnectorInstaller::environment(), $result);
+        return $this->renderConnectorInstaller($install ? ConnectorInstaller::withoutUsableFiles($env) : $env, $result, false, $install);
     }
 
     /**
      * @param array<string, bool> $env
-     * @param array{ok: bool, message: string, html: bool}|null $result
+     * @param array{ok: bool, message: string, html: bool, failed?: string}|null $result
      * @param bool $clickAgain the nonce no longer matched: a fresh button and a short note
+     * @param bool $install the next click installs, also when files are there
+     * @param bool $busy another click's installation still runs
      */
-    private function renderConnectorInstaller(array $env, ?array $result, bool $clickAgain = false): string
+    private function renderConnectorInstaller(array $env, ?array $result, bool $clickAgain = false, bool $install = false, bool $busy = false): string
     {
         $view = new View('@FeinwerkDashboardSharing/connectorInstaller');
         // an admin page without a website: setGeneralVariablesView() needs idSite (the menu entry is reached from
@@ -377,6 +425,8 @@ class Controller extends \Piwik\Plugin\Controller
         $view->installerPluginsAdmin = $env['pluginsAdmin'];
         $view->installerConsoleCommand = ConnectorInstaller::CONSOLE_COMMAND;
         $view->installerClickAgain = $clickAgain;
+        $view->installerBusy = $busy;
+        $view->installerInstallAnyway = $install;
         // <html lang> and piwik.language: setBasicVariablesView() does not set them on this page
         $view->language = ConnectorInstaller::pageLanguage();
 
