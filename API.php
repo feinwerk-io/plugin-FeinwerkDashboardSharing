@@ -674,7 +674,9 @@ class API extends \Piwik\Plugin\API
             }
             return array(); // shared with everyone: the login list is ignored, as documented
         }
-        $targets = is_array($targetLogins) ? $targetLogins : explode(',', (string) $targetLogins);
+        // also at the commas of Chinese and Japanese keyboards, which Matomo does not allow in a login; their wide space
+        // becomes a plain one, which trim() removes
+        $targets = is_array($targetLogins) ? $targetLogins : explode(',', str_replace(array('，', '、', "\u{3000}"), array(',', ',', ' '), (string) $targetLogins));
         $targets = array_values(array_unique(array_filter(array_map(function ($target) {
             return is_scalar($target) ? trim((string) $target) : '';
         }, $targets), static function (string $target): bool {

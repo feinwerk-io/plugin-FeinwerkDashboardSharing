@@ -1,5 +1,33 @@
 # Changelog
 
+## 5.8.0
+
+- 24 more languages: Basque, Brazilian Portuguese, Bulgarian, Catalan, Chinese (simplified and traditional), Czech, Danish,
+  Dutch, Finnish, Greek, Hungarian, Indonesian, Japanese, Korean, Norwegian (Bokmål and Nynorsk), Polish, Portuguese,
+  Romanian, Swedish, Turkish, Ukrainian and Vietnamese. A text that is not translated yet appears in English.
+- The link for recipients shows the dashboard it was sent for, not the whole list. "Show all shared dashboards" lists the
+  others.
+- Right after sharing, "Copy link for recipients" is a button in the confirmation.
+- After opening a link to a dashboard you share yourself, or one that is not meant for you, the focus is on "Close", no
+  longer on the "Subscribe" button of another dashboard.
+- The import dialog without shared dashboards always says correctly whether you have subscribed to any yet.
+- The share dialog suggests the dashboard's right name also before the dashboard has finished loading and after a renaming.
+- "All users of the website ..." in the share dialog now reads "All users with access to the website ...": it means Matomo
+  users, not the visitors of the website.
+- Installing the Feinwerk Connector: if the installation fails, for example because of a firewall, the page says so and shows
+  "Try again" and the steps to install the connector by hand. The focus is on the message, so that screen readers start
+  there.
+- Installing the Feinwerk Connector: if copying the files fails, for example because the disk is full, the incomplete
+  connector is removed again.
+- Installing the Feinwerk Connector: if the download brings no file, the installation stops with a message.
+- Installing the Feinwerk Connector: a second click, for example after reloading the page, waits until the first
+  installation has finished, for up to 20 seconds.
+- Installing the Feinwerk Connector: the command for the command line has a copy button and wraps on a phone.
+- Logins typed with a Chinese or Japanese comma between them are recognised as separate logins.
+- Spanish: the button that saves a changed share has a shorter text, so the buttons of the dialog stay in one row.
+- Changed: the plugin needs Matomo 5.12 or newer. On an older Matomo 5 version 5.7.0 keeps working; update Matomo to get
+  new versions.
+
 ## 5.7.0
 
 - Share a dashboard with all users of one website: "All users of the website ..." in the share dialog, for the website you

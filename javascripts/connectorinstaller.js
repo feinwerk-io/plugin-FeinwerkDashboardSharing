@@ -15,11 +15,16 @@
  * the button's label (data-fwci-label) and fills the status region ([data-fwci-status], role=status) with the progress
  * label for screen readers; a page restored from the browser's back-forward cache (pageshow, persisted) gets its
  * button back instead of a stuck progress label.
+ * Version 4: the page that comes back after a failed click puts the focus on its message (.fwci__error, .fwci__again).
+ * The message is there before the page has loaded, and screen readers do not announce such an alert by themselves. It
+ * needs nothing in the template, so it helps the page of every plugin, whichever copy runs.
+ * Version 5: the focus stays on the copy button of the console command. Matomo copies through a hidden field that it
+ * focuses and removes, which leaves the keyboard at the top of the page.
  * Tested with 1 to 20 copies, mixed with older and newer versions.
  */
 (function ($) {
     'use strict';
-    var VERSION = 3;
+    var VERSION = 5;
     if ((window.fwciKit || 0) >= VERSION) {
         return;
     }
@@ -66,6 +71,23 @@
             }
             $(this).closest('.fwci').removeAttr('aria-busy').find('[data-fwci-status]').text('');
         });
+    });
+
+    $(function () {
+        var $message = $('.fwci .fwci__error, .fwci .fwci__again').first();
+        if (!$message.length) {
+            return;
+        }
+        // focusable only until the focus leaves it: a later click on the text does not take the focus again
+        $message.attr('tabindex', '-1').one('blur', function () {
+            $(this).removeAttr('tabindex');
+        });
+        $message.get(0).focus();
+    });
+
+    // Matomo's own handler sits on the button and has run by now
+    $(document).on('click', '.fwci .copyToClipboardButton', function () {
+        this.focus();
     });
 
     $(document).on('click', '.fwci__run', function (ev) {

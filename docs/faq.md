@@ -1,6 +1,6 @@
 __Who can share a dashboard?__
 
-Every signed-in Matomo user can share their own dashboards. Click *Share dashboard* in the bar at the top, next to the date and segment selection. *Specific users* is preselected: users with admin access tick them in a list with a search field, everyone else enters their logins. *All users who can see one of your websites* offers it to everyone who could see it, and *All users of the website ...* to everyone with access to the website you have open, also to users who get this access later.
+Every signed-in Matomo user can share their own dashboards. Click *Share dashboard* in the bar at the top, next to the date and segment selection. *Specific users* is preselected: users with admin access tick them in a list with a search field, everyone else enters their logins. *All users who can see one of your websites* offers it to everyone who could see it, and *All users with access to the website ...* does the same for the website you have open, also to users who get this access later.
 
 __Who sees a shared dashboard?__
 

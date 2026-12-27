@@ -1,10 +1,9 @@
 // Dark-mode-aware styling without Matomo's own LESS theme variables or `.inDarkMode()` mixin:
-// those only exist from Matomo 5.10-5.12, and this plugin supports Matomo >= 5.0 (plugin.json). An
-// undefined LESS variable/mixin aborts Matomo's whole merged stylesheet (safe mode), so instead we
+// an undefined LESS variable/mixin aborts Matomo's whole merged stylesheet (safe mode), so instead we
 // use CSS custom properties with literal light fallbacks -- var(--theme-color-*, #light) resolves to
 // the theme value when present (dark values are provided by core under [data-theme-mode="dark"]) and
 // to the fallback otherwise -- plus this local mixin for accent/status colours that have no theme var.
-// Verified across Matomo 5.3.2 / 5.11.2 / 5.14 with tests/lesscheck.php.
+// Checked with tests/lesscheck.php.
 .fwshInDarkMode(@rules) {
     [data-theme-mode="dark"]:root & { @rules(); }
     [data-theme-mode="auto"]:root & {
@@ -180,7 +179,14 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 // Every action but the main one is Matomo's outlined button, so every action looks like one. Matomo fills a focused one
 // like the main action; the confirms focus Cancel on purpose, so a focused one stays outlined and shows a ring.
 .btn.fwsh-btn.btn-outline {
-    line-height: 34px; // Matomo's 36 px less the border, so the label stays centred
+    // A long label wraps inside the button: Matomo's has the fixed height of one line. 1 + 7 + 20 + 7 + 1 = its 36 px.
+    height: auto;
+    min-height: 36px;
+    max-width: 100%;
+    padding-top: 7px;
+    padding-bottom: 7px;
+    line-height: 20px;
+    white-space: normal;
 
     &:not([disabled]):focus:not(:hover) {
         background: none;
@@ -377,6 +383,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     .fwsh-adminTable { width: 100%; }
     .fwsh-adminRow td { overflow-wrap: anywhere; vertical-align: middle !important; } // over Matomo's own important
     .fwsh-adminRow .fwsh-adminAction { overflow-wrap: normal; white-space: nowrap; text-align: right; }
+    .fwsh-adminRow .fwsh-adminAction .btn { white-space: nowrap; } // the long texts beside it give way, not the button
     .fwsh-searchWrap { max-width: 420px; margin-bottom: 10px; }
 
     // Matomo's table styles are important ones (padding of the first cell, a line below every cell), so these are too
@@ -391,7 +398,9 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 .fwsh-siteHint { margin: 0 0 4px 35px; }
 .fwsh-linkNote { margin: 0 0 10px; font-size: 13px; }
 .fwsh-linkField { margin-top: 12px; }
-.fwsh-statusLine .fwsh-copyLink { margin-right: 8px; color: inherit; } // the notice's own text colour: enough contrast on it
+.fwsh-status .fwsh-statusActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 10px; }
+.fwsh-availShowAll { margin-top: 12px; font-size: 13px; text-align: left; }
+.fwsh-statusLine .fwsh-linkButton.fwsh-copyLink { margin-right: 8px; color: inherit; text-align: left; } // the notice's own text colour: enough contrast on it
 // the Stop sharing question of a row in "Your other shares": the same warning box as in the status line
 .fwsh-confirm.fwsh-confirmBoxed { margin: 4px 0 8px; }
 // the icon at the first line of the question, not beside its buttons
@@ -432,6 +441,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
 
 // how many dashboards the import panel offers, above the first row (which then keeps its line on top)
 .fwsh-availCount { margin: 0 0 4px; }
+.fwsh-availCount:focus { outline: none; } // a text, focused only so that a screen reader goes on from here
 .fwsh-availCount + .fwsh-shareRow { border-top: 0; }
 
 // The buttons are Matomo's own (.btn for the main action, .btn.btn-outline for the others); the main action's colour
@@ -494,7 +504,7 @@ body.fwsh-readonlyDashboard .dashboard-manager {
     }
     .fwsh-availOwner { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .fwsh-availOwner { font-size: 12px; color: ~"var(--theme-color-text-light, #555)"; }
-    > .btn.fwsh-btn { padding: 0 16px; }
+    > .btn.fwsh-btn { padding-left: 16px; padding-right: 16px; }
 }
 
 // On a phone the buttons of a question and of the footer take the row: the main action a row of its own, the outlined
